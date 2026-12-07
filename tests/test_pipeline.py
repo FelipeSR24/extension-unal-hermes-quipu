@@ -10,7 +10,7 @@ import pytest
 
 from extension_unal.config import cargar_config
 from extension_unal.integracion import cargar_e_integrar
-from extension_unal import lectura, m0_calidad
+from extension_unal import lectura, m0_calidad, m6_series
 from extension_unal.sedes import sede_canonica
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -50,9 +50,17 @@ def test_universo_sin_duplicados(nacional):
 
 @requiere_datos
 def test_m0_corre(nacional):
-    s = m0_calidad.ejecutar(nacional)
-    k = s["kappa_liquidado"].set_index("sede").loc["TOTAL", "kappa"]
-    assert 0 < k <= 1
+    tablas, texto = m0_calidad.ejecutar(nacional)
+    assert "indicadores_clave" in tablas and "Kappa" in texto
+
+
+@requiere_datos
+def test_m6_corre(nacional, tmp_path):
+    r = m6_series.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 5
+    assert (r.tablas["pronostico"]["pronostico"] >= 0).all()
+    # Los residuos del modelo final no deben tener autocorrelación
+    assert r.tablas["diagnostico"]["p_valor"].iloc[0] > 0.05
 
 
 @requiere_datos

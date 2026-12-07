@@ -49,11 +49,19 @@ O desde VS Code: pestaña "Run and Debug" > "Análisis nacional" o "Análisis po
 
 Sedes válidas: AMAZONIA, BOGOTA, CARIBE, LA_PAZ, MANIZALES, MEDELLIN, ORINOQUIA, PALMIRA, TUMACO.
 
+Para correr un solo módulo: python -m extension_unal --modulos m6
+
 Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
-  - proyectos_integrados.csv: universo integrado (Hermes, Quipu o ambos), una fila por proyecto.
-  - M0_calidad.xlsx: cobertura del cruce, concordancia de estados (kappa), discrepancias por
-    sede con IC de Wilson, pruebas chi-cuadrado, problemas de registro y muestra de auditoría
-    estratificada. La hoja LEEME describe cada hoja.
+  datos_integrados.csv        una fila por proyecto, Hermes y Quipu unidos
+  M0_calidad/
+      M0_lectura.txt          explicación de los resultados en lenguaje sencillo (empezar aquí)
+      M0_calidad.xlsx         7 hojas: indicadores clave, cobertura, estados cruzados,
+                              concordancia, discrepancias, problemas de registro, muestra de auditoría
+  M6_series/
+      M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
+      M6_series.xlsx          serie, preparación, identificación, coeficientes, diagnóstico,
+                              validación, perfil anual y pronóstico
+      1_serie.png ... 5_pronostico.png
 
 Pruebas: pytest (usan los archivos de data/raw).
 
@@ -82,6 +90,7 @@ Pruebas: pytest (usan los archivos de data/raw).
         integracion.py        cruce y universo integrado
         estadistica.py        Wilson, kappa, chi-cuadrado, asignación de Neyman
         m0_calidad.py         módulo M0
+        m6_series.py          módulo M6
         reporte.py            salida a Excel
         __main__.py           punto de entrada
     tests/                    pruebas
@@ -98,7 +107,7 @@ Pruebas: pytest (usan los archivos de data/raw).
     M3 Supervivencia            Kaplan-Meier, log-rank y Cox del tiempo a liquidación       Pendiente
     M4 Indicadores por actor    Tasas con IC, contracción, embudos, observado/esperado      Pendiente
     M5 Alerta temprana          Logit, LASSO, Random Forest; validez de las alertas         Pendiente
-    M6 Series de tiempo         Inicios, liquidaciones y vencidos; SARIMA e intervención    Pendiente
+    M6 Series de tiempo         Proyectos que inician por mes; Box-Jenkins con intervención Listo
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
 
 

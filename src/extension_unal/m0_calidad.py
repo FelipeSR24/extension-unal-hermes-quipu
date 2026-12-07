@@ -198,21 +198,173 @@ def muestra_auditoria(p: pd.DataFrame, margen: float, confianza: float, semilla:
 
 
 # ----------------------------------------------------------------------------
+# Salida compacta
+# ----------------------------------------------------------------------------
+
+def _pct(p, li, ls) -> str:
+    if pd.isna(p):
+        return ""
+    return f"{p * 100:.1f} % ({li * 100:.1f} a {ls * 100:.1f})"
+
+
+def _tabla_cobertura(cob: dict) -> pd.DataFrame:
+    q = cob["cobertura_quipu"].rename(columns={"sede_final": "sede"})
+    h = cob["cobertura_hermes"].rename(columns={"sede_final": "sede"})
+    out = pd.DataFrame({"sede": q["sede"], "proyectos_quipu_extension": q["n"],
+                        "con_pareja_en_hermes_IC95": [_pct(*r) for r in q[["proporcion", "ic_inf", "ic_sup"]].values]})
+    hh = pd.DataFrame({"sede": h["sede"], "proyectos_hermes_con_codigo": h["n"],
+                       "encontrados_en_quipu_IC95": [_pct(*r) for r in h[["proporcion", "ic_inf", "ic_sup"]].values]})
+    out = out.merge(hh, on="sede", how="outer")
+    mot = cob["no_cruzados_motivo"].rename(columns={"sede_final": "sede"})
+    if len(mot.columns) > 1:
+        mot = mot.rename(columns={
+            "Terminó antes de 2019 (fuera del reporte Quipu)": "no_cruzados_fin_antes_2019",
+            "Sede sin archivo Quipu": "no_cruzados_sede_sin_quipu", "Otro motivo": "no_cruzados_otro"})
+        tot = mot.drop(columns="sede").sum()
+        mot = pd.concat([mot, pd.DataFrame([{"sede": "TOTAL", **tot}])], ignore_index=True)
+        out = out.merge(mot, on="sede", how="left")
+    orden = [x for x in out["sede"] if x != "TOTAL"] + ["TOTAL"]
+    out = out.set_index("sede").loc[orden].reset_index()
+    for c in ["proyectos_quipu_extension", "proyectos_hermes_con_codigo", "no_cruzados_fin_antes_2019",
+              "no_cruzados_sede_sin_quipu", "no_cruzados_otro"]:
+        if c in out:
+            out[c] = out[c].fillna(0).astype(int)
+    cols = [c for c in ["sede", "proyectos_quipu_extension", "con_pareja_en_hermes_IC95",
+                        "proyectos_hermes_con_codigo", "encontrados_en_quipu_IC95", "no_cruzados_fin_antes_2019",
+                        "no_cruzados_sede_sin_quipu", "no_cruzados_otro"] if c in out]
+    return out[cols].fillna("")
+
+
+def _tabla_concordancia(conc: dict) -> pd.DataFrame:
+    c = conc["concordancia_por_sede"].rename(columns={"sede_final": "sede"})
+    k = conc["kappa_liquidado"][["sede", "n", "kappa", "ic_inf", "ic_sup"]]
+    k = k.assign(kappa_IC95=[f"{a:.2f} ({b:.2f} a {d:.2f})" for a, b, d in k[["kappa", "ic_inf", "ic_sup"]].values])
+    return c.merge(k[["sede", "kappa_IC95"]], on="sede", how="left")
+
+
+def _tabla_discrepancias(disc: dict) -> pd.DataFrame:
+    t = disc["discrepancias_por_sede"]
+    principales = ["Estado inconsistente (pendiente en Hermes o en Quipu)", "Fecha de inicio distinta",
+                   "Documento del director distinto"]
+    t = t[t["indicador"].isin(principales)].copy()
+    t["valor"] = [_pct(*r) for r in t[["proporcion", "ic_inf", "ic_sup"]].values]
+    ancho = t.pivot(index="sede_final", columns="indicador", values="valor")[principales]
+    n = t.drop_duplicates("sede_final").set_index("sede_final")["n"]
+    ancho.insert(0, "proyectos_cruzados", n.astype(int))
+    orden = [x for x in ancho.index if x != "TOTAL"] + ["TOTAL"]
+    ancho = ancho.loc[orden].reset_index().rename(columns={"sede_final": "sede"})
+    pr = disc["pruebas_chi2_sede"].set_index("indicador")
+    fila = {"sede": "Chi-cuadrado sede x indicador: p-valor (V de Cramér)", "proyectos_cruzados": ""}
+    for ind in principales:
+        if ind in pr.index and pd.notna(pr.loc[ind, "p_valor"]):
+            fila[ind] = f"p = {pr.loc[ind, 'p_valor']:.4f} (V = {pr.loc[ind, 'v_cramer']:.2f})"
+    return pd.concat([ancho, pd.DataFrame([fila])], ignore_index=True)
+
+
+def _indicadores(d: DatosIntegrados, p: pd.DataFrame, cob: dict, conc: dict | None, disc: dict | None,
+                 plan: pd.DataFrame | None) -> pd.DataFrame:
+    fq = cob["cobertura_quipu"].set_index("sede_final").loc["TOTAL"]
+    fh = cob["cobertura_hermes"].set_index("sede_final").loc["TOTAL"]
+    filas = [
+        ("Proyectos en Hermes (sin pruebas)", f"{len(d.hermes):,}"),
+        ("Proyectos en Quipu (empresa + código)", f"{len(d.quipu):,}"),
+        ("Proyectos en ambos sistemas", f"{int((p['origen'] == 'Hermes y Quipu').sum()):,}"),
+        ("Quipu de extensión con pareja en Hermes", _pct(fq["proporcion"], fq["ic_inf"], fq["ic_sup"])),
+        ("Hermes con código Quipu encontrados en Quipu", _pct(fh["proporcion"], fh["ic_inf"], fh["ic_sup"])),
+    ]
+    if conc is not None:
+        k = conc["kappa_liquidado"].set_index("sede").loc["TOTAL"]
+        filas.append(("Kappa de Cohen, estado liquidado (IC 95 %)", f"{k['kappa']:.2f} ({k['ic_inf']:.2f} a {k['ic_sup']:.2f})"))
+    if disc is not None:
+        t = disc["discrepancias_por_sede"]
+        e = t[(t["indicador"].str.startswith("Estado")) & (t["sede_final"] == "TOTAL")].iloc[0]
+        filas.append(("Proyectos con estado inconsistente (IC 95 %)", f"{int(e['casos'])} - " + _pct(e["proporcion"], e["ic_inf"], e["ic_sup"])))
+    if plan is not None:
+        filas.append(("Muestra de auditoría (expedientes a revisar)", str(int(plan["n_muestra"].iloc[-1]))))
+    return pd.DataFrame(filas, columns=["indicador", "valor"])
+
+
+def _lectura(d, ind: pd.DataFrame, conc, disc) -> str:
+    v = dict(ind.values)
+    sede = d.sede or "toda la universidad"
+    txt = f"""M0 INTEGRACIÓN Y CALIDAD - LECTURA DE RESULTADOS
+Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
+
+1. QUÉ SE HIZO
+Se unieron los reportes de Hermes (seguimiento técnico) y Quipu (financiero) con la llave
+empresa + código Quipu, y se midió qué tan completos y coherentes son entre sí.
+
+2. COBERTURA DEL CRUCE (hoja cobertura)
+- Proyectos de extensión de Quipu que tienen su pareja en Hermes: {v['Quipu de extensión con pareja en Hermes']}.
+- Proyectos de Hermes con código Quipu que aparecen en Quipu: {v['Hermes con código Quipu encontrados en Quipu']}.
+- Entre paréntesis va el intervalo de confianza del 95 % (método de Wilson).
+- Casi todos los proyectos de Hermes que no aparecen en Quipu terminaron antes de 2019: el reporte
+  Quipu no los incluye. No son errores de registro.
+"""
+    if conc is not None:
+        txt += f"""
+3. CONCORDANCIA DE ESTADOS (hojas estados_cruzados y concordancia)
+- Regla: un proyecto liquidado en Hermes debe estar LIQUIDADO en Quipu; uno en ejecución o en
+  liquidación debe estar ACTIVO.
+- Kappa de Cohen: {v['Kappa de Cohen, estado liquidado (IC 95 %)']}. Mide el acuerdo descontando el azar
+  (0 = azar, 1 = perfecto; más de 0,6 se considera bueno y más de 0,8 muy bueno).
+- Inconsistentes: {v['Proyectos con estado inconsistente (IC 95 %)']}.
+  "Pendiente Hermes": liquidado en Quipu pero abierto en Hermes. "Pendiente Quipu": lo contrario.
+"""
+    if disc is not None:
+        txt += """
+4. DISCREPANCIAS POR SEDE (hoja discrepancias)
+- Para cada sede, porcentaje de proyectos con estado inconsistente, fecha de inicio distinta y
+  documento del director distinto, con IC 95 %.
+- La última fila prueba si la sede se asocia con cada discrepancia (chi-cuadrado). La V de Cramér
+  mide la fuerza de esa asociación (0 a 1; menos de 0,1 es débil).
+- No se compara el valor del proyecto: Quipu lo sobreestima por la falla de vigencias.
+"""
+    if "Muestra de auditoría (expedientes a revisar)" in v:
+        txt += f"""
+5. MUESTRA DE AUDITORÍA (hoja muestra_auditoria)
+- {v['Muestra de auditoría (expedientes a revisar)']} expedientes elegidos al azar por sede (muestreo estratificado con asignación de
+  Neyman), suficientes para estimar la tasa real de inconsistencia con un margen de error de 5 %
+  y 95 % de confianza. Revisarlos permite saber cuál de los dos sistemas tiene el dato correcto.
+"""
+    return txt
+
+
+DESCRIPCIONES = {
+    "indicadores_clave": "Resumen de una página con las cifras principales.",
+    "cobertura": "Por sede: proyectos de cada sistema que encuentran su pareja en el otro (IC 95 %), y motivos de los no cruzados.",
+    "estados_cruzados": "Estado en Hermes (filas) frente a estado en Quipu (columnas), proyectos cruzados.",
+    "concordancia": "Por sede: clasificación de la concordancia de estados y kappa de Cohen (IC 95 %).",
+    "discrepancias": "Por sede: porcentaje de discrepancias (IC 95 %) y prueba chi-cuadrado de asociación con la sede.",
+    "problemas_registro": "Conteo de problemas de registro detectados en Hermes y en Quipu.",
+    "muestra_auditoria": "Plan de muestreo por sede y lista de proyectos seleccionados al azar para revisar.",
+}
+
 
 def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
-             semilla: int = 2026) -> dict[str, pd.DataFrame]:
+             semilla: int = 2026) -> tuple[dict[str, pd.DataFrame], str]:
     p = preparar(d)
-    salidas = {"resumen_fuentes": resumen_fuentes(d)}
-    salidas.update(cobertura(p, confianza))
+    cob = cobertura(p, confianza)
+    hay_cruce = (p["origen"] == "Hermes y Quipu").any()
+    conc = concordancia(p, confianza) if hay_cruce else None
+    disc = discrepancias(p, confianza) if hay_cruce else None
+    aud = muestra_auditoria(p, margen, confianza, semilla) if hay_cruce else None
+    plan = aud["plan_muestra_auditoria"] if aud else None
+
+    ind = _indicadores(d, p, cob, conc, disc, plan)
+    tablas = {"indicadores_clave": ind, "cobertura": _tabla_cobertura(cob)}
+    if hay_cruce:
+        tablas["estados_cruzados"] = conc["estados_cruzados"]
+        tablas["concordancia"] = _tabla_concordancia(conc)
+        tablas["discrepancias"] = _tabla_discrepancias(disc)
+    tablas["problemas_registro"] = problemas_registro(d, p)
+    if aud:
+        pl = plan[["sede", "N_proyectos", "p_observada", "n_muestra"]].copy()
+        pl["p_observada"] = pl["p_observada"].round(3)
+        tablas["muestra_auditoria"] = (pl, aud["muestra_auditoria"])
     notas = list(d.notas)
-    if (p["origen"] == "Hermes y Quipu").any():
-        salidas.update(concordancia(p, confianza))
-        salidas.update(discrepancias(p, confianza))
-    else:
-        notas.append("No hay proyectos cruzados entre Hermes y Quipu con este filtro: "
-                     "se omiten la concordancia, las discrepancias y la muestra de auditoría.")
-    salidas["problemas_registro"] = problemas_registro(d, p)
-    if (p["origen"] == "Hermes y Quipu").any():
-        salidas.update(muestra_auditoria(p, margen, confianza, semilla))
-    salidas["notas"] = pd.DataFrame({"nota": notas})
-    return salidas
+    if not hay_cruce:
+        notas.append("No hay proyectos cruzados entre Hermes y Quipu con este filtro: se omiten la "
+                     "concordancia, las discrepancias y la muestra de auditoría.")
+    texto = _lectura(d, ind, conc, disc) + "\nNOTAS\n" + "\n".join("- " + n for n in notas) + "\n"
+    return tablas, texto
