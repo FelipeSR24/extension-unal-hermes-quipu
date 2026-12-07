@@ -100,3 +100,24 @@ Pruebas: pytest (usan los archivos de data/raw).
     M5 Alerta temprana          Logit, LASSO, Random Forest; validez de las alertas         Pendiente
     M6 Series de tiempo         Inicios, liquidaciones y vencidos; SARIMA e intervención    Pendiente
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
+
+
+7. PROBLEMAS FRECUENTES EN WINDOWS
+----------------------------------
+a) "No module named 'pandas'" al ejecutar.
+   Las librerías se instalaron fuera del entorno del proyecto. La línea de la terminal debe
+   empezar con (.venv) antes de correr pip install. Si no aparece, active el entorno con
+   .venv\Scripts\activate y vuelva a instalar.
+
+b) "Could not install packages due to an OSError ... Windows Long Path support".
+   Windows limita por defecto las rutas de archivo a 260 caracteres. Algunas librerías
+   (statsmodels) traen archivos con rutas muy largas y, si la carpeta del proyecto ya tiene
+   una ruta larga, se pasa del límite. Dos soluciones:
+   - Activar las rutas largas (una sola vez, en PowerShell como administrador):
+       New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force
+     Después cerrar y abrir VS Code y repetir pip install.
+   - O ubicar el proyecto en una ruta corta, por ejemplo C:\Proyectos\extension-unal-hermes-quipu.
+
+c) Versión de pandas.
+   La librería lifelines (análisis de supervivencia) exige pandas menor que 3.0, por eso pip
+   instala pandas 2.x. El código funciona con pandas 2.x y 3.x.
