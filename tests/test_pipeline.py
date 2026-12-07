@@ -10,7 +10,7 @@ import pytest
 
 from extension_unal.config import cargar_config
 from extension_unal.integracion import cargar_e_integrar
-from extension_unal import lectura, m0_calidad, m6_series
+from extension_unal import lectura, m0_calidad, m3_supervivencia, m6_series
 from extension_unal.sedes import sede_canonica
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -83,3 +83,13 @@ def test_sede_con_sus_propios_archivos(tmp_path, nacional):
     c_local = local.proyectos["origen"].value_counts().to_dict()
     c_nac = nac["origen"].value_counts().to_dict()
     assert c_local == c_nac, (c_local, c_nac)
+
+
+@requiere_datos
+def test_m3_corre(nacional, tmp_path):
+    r = m3_supervivencia.ejecutar(nacional, tmp_path)
+    pob = dict(r.tablas["poblacion"].values)
+    # Eventos + censurados = población analizada
+    assert pob["Liquidados (evento)"] + pob["No liquidados al corte (censurados)"] == \
+        pob["Sin fechas inconsistentes (liquidación antes del fin)"]
+    assert len(r.figuras) == 4

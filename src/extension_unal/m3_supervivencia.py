@@ -1,0 +1,433 @@
+"""M3. Análisis de supervivencia: tiempo desde el fin de la ejecución hasta la liquidación.
+
+Diseño
+- Población: proyectos Hermes que terminaron ejecución entre 2018-01-01 y la fecha de corte
+  (fase 2 o 3, sin derogados). Desde 2018 para evitar el truncamiento por la izquierda: los
+  proyectos que terminaron antes solo están en Hermes si seguían abiertos cuando se implantó.
+- Tiempo: días entre FECHA FIN EJECUCIÓN y FECHA FIN PROCESO LIQUIDACIÓN.
+- Evento: proyecto liquidado. Censura: no liquidado al corte (se sabe que lleva al menos t días).
+- Plazo normativo: FECHA LIQUIDACIÓN QUIPU - FECHA FIN EJECUCIÓN (60 o 180 días según modalidad).
+
+Métodos
+- Kaplan-Meier: curva de liquidación acumulada (1 - S(t)), mediana con IC 95 %.
+- Prueba log-rank: igualdad de curvas entre grupos.
+- Cumplimiento del plazo: proporción liquidada a tiempo entre proyectos cuyo plazo ya venció
+  (no hay censura en esa proporción), con IC de Wilson.
+- Modelo multivariable: primero se verifica con un modelo de Cox el supuesto de riesgos
+  proporcionales (residuos de Schoenfeld). Si no se cumple, se usa un modelo de tiempo de falla
+  acelerado (AFT), que no lo requiere; la distribución (Weibull, log-normal o log-logística) se
+  elige por AIC. Sus coeficientes se leen como razones de tiempo: TR = 1,5 significa que el grupo
+  tarda 1,5 veces lo que tarda la referencia.
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from lifelines import (CoxPHFitter, KaplanMeierFitter, LogLogisticAFTFitter,  # noqa: E402
+                       LogNormalAFTFitter, WeibullAFTFitter)
+from lifelines.statistics import multivariate_logrank_test, proportional_hazard_test  # noqa: E402
+from lifelines.utils import median_survival_times  # noqa: E402
+
+from .estadistica import wilson
+from .integracion import DatosIntegrados
+
+INICIO_COHORTE = pd.Timestamp("2018-01-01")
+MIN_GRUPO = 100          # grupos más pequeños se agrupan en "Otras"
+ANIO_REFERENCIA = 2022   # centro de la variable año de fin
+
+DESCRIPCIONES = {
+    "poblacion": "Cómo se construyó la población: incluidos, eventos, censurados y exclusiones.",
+    "curvas": "Por grupo: proyectos, liquidados, mediana de días hasta la liquidación (IC 95 %) y proporción liquidada a 6, 12 y 24 meses.",
+    "plazo": "Por grupo: proporción liquidada dentro del plazo normativo entre proyectos cuyo plazo ya venció (IC 95 %).",
+    "logrank": "Pruebas log-rank: ¿las curvas de liquidación son iguales entre grupos?",
+    "supuestos": "Prueba de riesgos proporcionales del modelo de Cox (residuos de Schoenfeld) y comparación de distribuciones AFT por AIC.",
+    "modelo": "Modelo multivariable: razones de tiempo (TR > 1 = tarda más que la referencia), IC 95 % y p-valor.",
+}
+
+
+@dataclass
+class Resultado:
+    tablas: dict[str, pd.DataFrame]
+    figuras: list[Path] = field(default_factory=list)
+    lectura: str = ""
+
+
+# ----------------------------------------------------------------------------
+# Población y variables
+# ----------------------------------------------------------------------------
+
+def _agrupar(s: pd.Series, minimo: int, otros: str) -> pd.Series:
+    cuenta = s.value_counts()
+    return s.where(s.isin(cuenta[cuenta >= minimo].index), otros)
+
+
+def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
+    h = d.proyectos[d.proyectos["codigo_hermes"].notna()].copy()
+    corte = d.fecha_corte
+    pasos = [("Proyectos en Hermes", len(h))]
+    h = h[h["fase_num"].isin([2, 3]) & (h["subestado"] != "Derogado")]
+    pasos.append(("En ejecución o liquidación (sin derogados)", len(h)))
+    h = h[h["fecha_fin_ejecucion"].notna() & (h["fecha_fin_ejecucion"] < corte)]
+    pasos.append(("Con fin de ejecución anterior al corte", len(h)))
+    h = h[h["fecha_fin_ejecucion"] >= INICIO_COHORTE]
+    pasos.append((f"Fin de ejecución desde {INICIO_COHORTE.date()}", len(h)))
+    fin = h["fecha_fin_ejecucion"]
+    h["evento"] = ((h["subestado"] == "Liquidado") & h["fecha_liquidacion"].notna()).astype(int)
+    h["dias"] = np.where(h["evento"] == 1, (h["fecha_liquidacion"] - fin).dt.days, (corte - fin).dt.days)
+    inconsistentes = (h["dias"] < 0).sum()
+    h = h[h["dias"] >= 0]
+    pasos.append(("Sin fechas inconsistentes (liquidación antes del fin)", len(h)))
+    h["plazo_dias"] = (h["fecha_limite_liquidacion"] - fin).dt.days
+
+    # Covariables, todas categóricas para no perder casos por datos faltantes
+    mod = h["modalidad"].fillna("Otra")
+    h["modalidad_g"] = np.select([mod.str.startswith("Educación Continua"), mod.str.startswith("Servicios Académicos")],
+                                 ["Educación continua", "Servicios académicos"], "Otras modalidades")
+    h["unidad"] = h["sede"] if d.sede is None else h["facultad"].fillna("Sin facultad")
+    h["unidad"] = _agrupar(h["unidad"], MIN_GRUPO if d.sede is None else 30,
+                           "Otras sedes" if d.sede is None else "Otras facultades")
+    v = h["valor_proyecto"].where(h["valor_proyecto"] > 1)
+    cortes_v = v.quantile([0.25, 0.5, 0.75]).values
+    h["valor_g"] = pd.cut(v, [-np.inf, *cortes_v, np.inf],
+                          labels=["Q1 (menor valor)", "Q2", "Q3", "Q4 (mayor valor)"]).astype(object).fillna("Sin dato")
+    meses = (fin - h["fecha_inicio"]).dt.days / 30.4
+    h["duracion_g"] = pd.cut(meses, [-np.inf, 3, 6, 12, np.inf],
+                             labels=["Hasta 3 meses", "3 a 6 meses", "6 a 12 meses", "Más de 12 meses"]).astype(object).fillna("Sin dato")
+    org = h["origen_propuesta"].fillna("Sin dato")
+    h["origen_g"] = _agrupar(org, MIN_GRUPO, "Otros orígenes")
+    h["anio_fin"] = fin.dt.year - ANIO_REFERENCIA
+    pob = pd.DataFrame(pasos, columns=["paso", "proyectos"])
+    pob.loc[len(pob)] = ["Liquidados (evento)", int(h["evento"].sum())]
+    pob.loc[len(pob)] = ["No liquidados al corte (censurados)", int((h["evento"] == 0).sum())]
+    pob.loc[len(pob)] = ["Excluidos por fechas inconsistentes", int(inconsistentes)]
+    return h, pob
+
+
+# ----------------------------------------------------------------------------
+# Kaplan-Meier, plazo y log-rank
+# ----------------------------------------------------------------------------
+
+def resumen_km(df: pd.DataFrame, grupo: str | None) -> pd.DataFrame:
+    filas = []
+    grupos = [("Total", df)] if grupo is None else sorted(df.groupby(grupo), key=lambda x: -len(x[1]))
+    for nombre, g in grupos:
+        km = KaplanMeierFitter().fit(g["dias"], g["evento"])
+        med = km.median_survival_time_
+        ic = median_survival_times(km.confidence_interval_)
+        li, ls = ic.iloc[0, 0], ic.iloc[0, 1]
+        fila = {"grupo": nombre, "proyectos": len(g), "liquidados": int(g["evento"].sum()),
+                "mediana_dias": med, "mediana_ic95": f"{li:.0f} a {ls:.0f}" if np.isfinite(ls) else f"{li:.0f} a no alcanzado"}
+        for m in (6, 12, 24):
+            fila[f"liquidado_{m}m_%"] = round((1 - float(km.survival_function_at_times(m * 30.4).iloc[0])) * 100, 1)
+        filas.append(fila)
+    return pd.DataFrame(filas)
+
+
+def cumplimiento_plazo(df: pd.DataFrame, corte, grupo: str | None) -> pd.DataFrame:
+    v = df[df["plazo_dias"].notna() & (df["fecha_fin_ejecucion"] + pd.to_timedelta(df["plazo_dias"], "D") <= corte)].copy()
+    v["a_tiempo"] = (v["evento"] == 1) & (v["dias"] <= v["plazo_dias"])
+    filas = []
+    grupos = [("Total", v)] if grupo is None else sorted(v.groupby(grupo), key=lambda x: -len(x[1]))
+    for nombre, g in grupos:
+        p, li, ls = wilson(int(g["a_tiempo"].sum()), len(g))
+        filas.append({"grupo": nombre, "proyectos_con_plazo_vencido": len(g),
+                      "liquidados_a_tiempo": int(g["a_tiempo"].sum()),
+                      "a_tiempo_IC95": f"{p * 100:.1f} % ({li * 100:.1f} a {ls * 100:.1f})"})
+    return pd.DataFrame(filas)
+
+
+def logrank(df: pd.DataFrame, variables: dict[str, str]) -> pd.DataFrame:
+    filas = []
+    for col, nombre in variables.items():
+        if df[col].nunique() < 2:
+            continue
+        r = multivariate_logrank_test(df["dias"], df[col], df["evento"])
+        filas.append({"variable": nombre, "grupos": df[col].nunique(), "chi2": r.test_statistic,
+                      "gl": df[col].nunique() - 1, "p_valor": r.p_value,
+                      "conclusion_5pct": "Las curvas difieren" if r.p_value < 0.05 else "No hay evidencia de diferencia"})
+    return pd.DataFrame(filas)
+
+
+# ----------------------------------------------------------------------------
+# Cox
+# ----------------------------------------------------------------------------
+
+REFERENCIAS = {"modalidad_g": "Educación continua", "unidad": None, "valor_g": "Q1 (menor valor)",
+               "duracion_g": "Hasta 3 meses", "origen_g": None}
+NOMBRES = {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "valor_g": "Valor del proyecto",
+           "duracion_g": "Duración de la ejecución", "origen_g": "Origen de la propuesta",
+           "anio_fin": "Año de fin (por cada año más reciente)"}
+
+
+def _diseno(df: pd.DataFrame, variables: list[str]) -> tuple[pd.DataFrame, dict]:
+    X = df[["dias", "evento"]].copy()
+    mapa = {}
+    for v in variables:
+        if v == "anio_fin":
+            X[v] = df[v]
+            mapa[v] = (NOMBRES[v], "")
+            continue
+        niveles = df[v].value_counts().index.tolist()
+        ref = REFERENCIAS.get(v) if REFERENCIAS.get(v) in niveles else niveles[0]
+        for n in niveles:
+            if n == ref or n == "Sin dato" and (df[v] == "Sin dato").sum() < 30:
+                continue
+            col = f"{v}={n}"
+            X[col] = (df[v] == n).astype(float)
+            mapa[col] = (NOMBRES[v], f"{n} (vs {ref})")
+    X = X.loc[:, X.std() > 0]
+    return X, mapa
+
+
+def ajustar_cox(df: pd.DataFrame, variables: list[str]):
+    X, mapa = _diseno(df, variables)
+    cph = CoxPHFitter(penalizer=0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cph.fit(X, duration_col="dias", event_col="evento")
+        ph = proportional_hazard_test(cph, X, time_transform="rank")
+    # Supuesto por variable original: mínimo p-valor entre sus columnas
+    p_ph = ph.summary["p"]
+    supuestos = []
+    for v in variables:
+        cols = [c for c in p_ph.index if c == v or c.startswith(v + "=")]
+        if cols:
+            supuestos.append({"variable": NOMBRES[v], "clave": v, "p_valor_min": float(p_ph[cols].min())})
+    sup = pd.DataFrame(supuestos)
+    sup["cumple_5pct"] = np.where(sup["p_valor_min"] > 0.05, "Sí", "No")
+    return cph, X, mapa, sup
+
+
+def tabla_cox(cph, mapa) -> pd.DataFrame:
+    s = cph.summary
+    t = pd.DataFrame({
+        "variable": [mapa[c][0] for c in s.index], "categoria": [mapa[c][1] for c in s.index],
+        "HR": s["exp(coef)"].values, "ic95_inf": s["exp(coef) lower 95%"].values,
+        "ic95_sup": s["exp(coef) upper 95%"].values, "p_valor": s["p"].values})
+    t["lectura"] = np.where(t["p_valor"] >= 0.05, "Sin diferencia significativa",
+                            np.where(t["HR"] > 1, "Se liquida más rápido", "Se liquida más lento"))
+    return t
+
+
+def ajustar_aft(X: pd.DataFrame, mapa: dict):
+    """Ajusta AFT Weibull, log-normal y log-logístico; elige el de menor AIC.
+    Devuelve la tabla de razones de tiempo, el nombre, la comparación de AIC y la concordancia."""
+    datos = X.copy()
+    datos["dias"] = datos["dias"] + 1  # el AFT requiere tiempos positivos (liquidación el mismo día = 1)
+    candidatos = {"Weibull": (WeibullAFTFitter, "lambda_"), "Log-normal": (LogNormalAFTFitter, "mu_"),
+                  "Log-logística": (LogLogisticAFTFitter, "alpha_")}
+    ajustes = {}
+    for nombre, (clase, loc) in candidatos.items():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                ajustes[nombre] = (clase().fit(datos, duration_col="dias", event_col="evento"), loc)
+        except Exception:
+            continue
+    aics = pd.DataFrame([{"variable": f"AFT {n}", "prueba": "AIC (menor es mejor)", "p_valor_min": np.nan,
+                          "cumple_5pct": "", "AIC": m.AIC_} for n, (m, _) in ajustes.items()]).sort_values("AIC")
+    mejor = aics.iloc[0]["variable"].replace("AFT ", "")
+    aics["cumple_5pct"] = np.where(aics["variable"] == f"AFT {mejor}", "Elegido", "")
+    m, loc = ajustes[mejor]
+    s = m.summary.loc[loc]
+    s = s[s.index != "Intercept"]
+    t = pd.DataFrame({"variable": [mapa[c][0] for c in s.index], "categoria": [mapa[c][1] for c in s.index],
+                      "razon_de_tiempo": s["exp(coef)"].values, "ic95_inf": s["exp(coef) lower 95%"].values,
+                      "ic95_sup": s["exp(coef) upper 95%"].values, "p_valor": s["p"].values})
+    t["lectura"] = np.where(t["p_valor"] >= 0.05, "Sin diferencia significativa",
+                            np.where(t["razon_de_tiempo"] > 1, "Tarda más", "Tarda menos"))
+    orden = {n: i for i, n in enumerate(NOMBRES.values())}
+    t = t.sort_values(["variable", "categoria"], key=lambda c: c.map(orden) if c.name == "variable" else c)
+    return t.reset_index(drop=True), f"AFT {mejor}", aics, m.concordance_index_
+
+
+# ----------------------------------------------------------------------------
+# Figuras
+# ----------------------------------------------------------------------------
+
+def _curvas(ax, df, grupo, titulo, plazos=True):
+    grupos = [("Total", df)] if grupo is None else sorted(df.groupby(grupo), key=lambda x: -len(x[1]))
+    for nombre, g in grupos:
+        km = KaplanMeierFitter().fit(g["dias"], g["evento"], label=f"{nombre} (n={len(g)})")
+        sf = km.survival_function_
+        ci = km.confidence_interval_
+        ax.step(sf.index / 30.4, (1 - sf.iloc[:, 0]) * 100, where="post", lw=1.4, label=km._label)
+        ax.fill_between(ci.index / 30.4, (1 - ci.iloc[:, 0]) * 100, (1 - ci.iloc[:, 1]) * 100, step="post", alpha=0.12)
+    if plazos:
+        for p, txt in ((60, "plazo 60 días"), (180, "plazo 180 días")):
+            ax.axvline(p / 30.4, color="grey", ls=":", lw=1)
+            ax.text(p / 30.4 + 0.3, 3, txt, fontsize=7, color="grey", rotation=90, va="bottom")
+    ax.set_xlim(0, 60)
+    ax.set_ylim(0, 100)
+    ax.set_xlabel("Meses desde el fin de la ejecución")
+    ax.set_ylabel("% de proyectos liquidados")
+    ax.set_title(titulo)
+    ax.grid(alpha=0.3)
+    ax.legend(frameon=False, fontsize=7, loc="lower right")
+
+
+def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    rutas = []
+    for i, (grupo, titulo) in enumerate([(None, "Liquidación acumulada (Kaplan-Meier)"),
+                                         ("modalidad_g", "Por modalidad"),
+                                         ("unidad", "Por sede" if "Otras sedes" in set(df["unidad"]) or df["unidad"].nunique() > 1 else "Por unidad")], start=1):
+        if grupo and df[grupo].nunique() < 2:
+            continue
+        fig, ax = plt.subplots(figsize=(8, 4))
+        _curvas(ax, df, grupo, titulo)
+        rutas.append(carpeta / f"{i}_liquidacion_{'total' if grupo is None else grupo}.png")
+        fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+
+    col = "HR" if tipo == "Cox" else "razon_de_tiempo"
+    t = tmod.iloc[::-1].reset_index(drop=True)
+    fig, ax = plt.subplots(figsize=(9, 0.32 * len(t) + 1.4))
+    color = np.where(t["p_valor"] < 0.05, "#1f4e79", "#9e9e9e")
+    ax.errorbar(t[col], range(len(t)), xerr=[t[col] - t["ic95_inf"], t["ic95_sup"] - t[col]],
+                fmt="none", ecolor=color, elinewidth=1.2)
+    ax.scatter(t[col], range(len(t)), color=color, zorder=3, s=18)
+    ax.axvline(1, color="k", lw=0.8)
+    ax.set_yticks(range(len(t)))
+    def corto(a, b):
+        b = b.replace("Invitación directa entre dependencias de la Universidad Nacional", "Entre dependencias UNAL")
+        b = b.replace(" (menor valor)", "").replace(" (mayor valor)", "")
+        txt = f"{a.split(' (')[0]}: {b}" if b else a
+        return txt if len(txt) <= 58 else txt[:56] + "…"
+    ax.set_yticklabels([corto(a, b) for a, b in zip(t["variable"], t["categoria"])], fontsize=7.5)
+    ax.set_xscale("log")
+    marcas = [0.4, 0.5, 0.7, 1, 1.4, 2, 2.5]
+    ax.set_xticks(marcas)
+    ax.set_xticklabels([f"{m:g}" for m in marcas])
+    ax.minorticks_off()
+    ax.set_xlabel("Razón de riesgos (HR). > 1: se liquida más rápido" if tipo == "Cox" else
+                  "Razón de tiempo (TR). > 1: tarda más que la referencia; < 1: tarda menos")
+    ax.set_title(f"Factores asociados al tiempo de liquidación ({tipo}; gris = no significativo)", fontsize=9)
+    ax.grid(alpha=0.3, axis="x")
+    rutas.append(carpeta / "4_modelo_factores.png")
+    fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+    return rutas
+
+
+# ----------------------------------------------------------------------------
+# Ejecución
+# ----------------------------------------------------------------------------
+
+def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
+    df, pob = construir_poblacion(d)
+    curvas = pd.concat([resumen_km(df, None).assign(variable="Total"),
+                        resumen_km(df, "modalidad_g").assign(variable="Modalidad"),
+                        resumen_km(df, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
+    curvas = curvas[["variable"] + [c for c in curvas.columns if c != "variable"]]
+    plazo = pd.concat([cumplimiento_plazo(df, d.fecha_corte, None).assign(variable="Total"),
+                       cumplimiento_plazo(df, d.fecha_corte, "modalidad_g").assign(variable="Modalidad"),
+                       cumplimiento_plazo(df, d.fecha_corte, "unidad").assign(variable="Sede o facultad")],
+                      ignore_index=True)
+    plazo = plazo[["variable"] + [c for c in plazo.columns if c != "variable"]]
+    lr = logrank(df, {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "valor_g": "Valor del proyecto",
+                      "duracion_g": "Duración de la ejecución", "origen_g": "Origen de la propuesta"})
+
+    variables = [v for v in ["modalidad_g", "unidad", "valor_g", "duracion_g", "origen_g", "anio_fin"]
+                 if df[v].nunique() > 1]
+    # Paso 1: Cox, para verificar riesgos proporcionales
+    cph, X, mapa, sup = ajustar_cox(df, variables)
+    cumple_ph = (sup["cumple_5pct"] == "Sí").all()
+    sup = sup.drop(columns="clave").assign(prueba="Riesgos proporcionales (Schoenfeld)")
+    # Paso 2: si no se cumple, modelo AFT con la distribución de menor AIC
+    if cumple_ph:
+        tmod, tipo, aics, conc = tabla_cox(cph, mapa), "Cox", None, cph.concordance_index_
+    else:
+        tmod, tipo, aics, conc = ajustar_aft(X, mapa)
+        sup = pd.concat([sup, aics], ignore_index=True)
+    figuras = _figuras(carpeta, df, tmod, tipo)
+    tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "logrank": lr, "supuestos": sup, "modelo": tmod}
+    lectura = _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc)
+    return Resultado(tablas, figuras, lectura)
+
+
+def _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc) -> str:
+    v = dict(pob.values)
+    tot = curvas[curvas["variable"] == "Total"].iloc[0]
+    pt = plazo[plazo["variable"] == "Total"].iloc[0]
+    sede = d.sede or "toda la universidad"
+    mod = curvas[curvas["variable"] == "Modalidad"]
+    uni = curvas[curvas["variable"] == "Sede o facultad"].sort_values("mediana_dias")
+    lineas_mod = "\n".join(f"  - {r['grupo']}: mediana {r['mediana_dias']:.0f} días (IC 95 %: {r['mediana_ic95']}); "
+                           f"liquidado a los 12 meses: {r['liquidado_12m_%']:.0f} %" for _, r in mod.iterrows())
+    rapido, lento = uni.iloc[0], uni.iloc[-1]
+    col = "HR" if tipo == "Cox" else "razon_de_tiempo"
+    sig = tmod[(tmod["p_valor"] < 0.05) & ~tmod["categoria"].str.startswith("Sin dato")]
+    lento_cond = (sig[col] < 1) if tipo == "Cox" else (sig[col] > 1)
+    mas_lento = sig[lento_cond].sort_values(col, ascending=(tipo == "Cox"))
+    mas_rapido = sig[~lento_cond].sort_values(col, ascending=(tipo != "Cox"))
+    sigla = "HR" if tipo == "Cox" else "TR"
+
+    def fmt(t):
+        if t.empty:
+            return "  - Ninguno"
+        return "\n".join(f"  - {r['variable']}{', ' + r['categoria'] if r['categoria'] else ''}: {sigla} = {r[col]:.2f} "
+                         f"(IC 95 %: {r['ic95_inf']:.2f} a {r['ic95_sup']:.2f})" for _, r in t.iterrows())
+    lr_txt = "\n".join(f"  - {r['variable']}: chi2 = {r['chi2']:.1f}, gl = {r['gl']}, p = {r['p_valor']:.4f}. "
+                       f"{r['conclusion_5pct']}." for _, r in lr.iterrows())
+    ph = sup[sup["prueba"].str.startswith("Riesgos")]
+    no_cumple = ", ".join(ph.loc[ph["cumple_5pct"] == "No", "variable"].str.lower())
+    explicacion_modelo = (
+        "- Primero se ajustó un modelo de Cox y se verificó su supuesto de riesgos proporcionales\n"
+        "  (el efecto de cada factor es constante en el tiempo) con los residuos de Schoenfeld.\n"
+        + ("  Se cumple, así que se usa el modelo de Cox. HR > 1: se liquida más rápido que la referencia."
+           if cumple_ph else
+           f"  No se cumple para: {no_cumple}. Es decir, el efecto de esos factores cambia a lo largo del tiempo\n"
+           + ("  (esperable en la modalidad: sus plazos son distintos, 60 o 180 días, y las curvas se cruzan).\n"
+              if "modalidad" in no_cumple else "")
+           f"- Por eso se usa un modelo de tiempo de falla acelerado ({tipo}, elegido por menor AIC entre\n"
+           "  Weibull, log-normal y log-logístico), que no necesita ese supuesto.\n"
+           "  TR (razón de tiempo) = cuántas veces tarda el grupo frente a la referencia, con los demás\n"
+           "  factores constantes. TR = 1,40 significa que tarda 40 % más; TR = 0,60, que tarda 40 % menos."))
+    return f"""M3 SUPERVIVENCIA - LECTURA DE RESULTADOS
+Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
+
+1. PREGUNTA
+¿Cuánto tarda un proyecto en liquidarse después de terminar su ejecución, y qué lo hace más lento?
+
+2. POBLACIÓN Y POR QUÉ SE USA SUPERVIVENCIA (hoja poblacion)
+- Se analizan {v['Sin fechas inconsistentes (liquidación antes del fin)']} proyectos que terminaron ejecución desde {INICIO_COHORTE.date()}: {v['Liquidados (evento)']} ya se
+  liquidaron y {v['No liquidados al corte (censurados)']} no (datos censurados: se sabe que llevan al menos tantos días sin liquidarse).
+- Un promedio simple de días solo con los liquidados subestimaría el tiempo real, porque deja por
+  fuera justo a los proyectos más lentos. Kaplan-Meier y los modelos de supervivencia usan también
+  a los censurados.
+- Se empieza en 2018 para evitar sesgo: los proyectos que terminaron antes solo están en Hermes si
+  seguían abiertos cuando se implantó el sistema (truncamiento por la izquierda).
+- Se excluyeron {v['Excluidos por fechas inconsistentes']} proyectos con fecha de liquidación anterior a su fin de ejecución.
+
+3. CUÁNTO TARDA (figura 1, hoja curvas)
+- Mediana: {tot['mediana_dias']:.0f} días (IC 95 %: {tot['mediana_ic95']}). La mitad de los proyectos tarda más que eso.
+- Liquidados a los 6, 12 y 24 meses: {tot['liquidado_6m_%']:.0f} %, {tot['liquidado_12m_%']:.0f} % y {tot['liquidado_24m_%']:.0f} %.
+- Dentro del plazo normativo (60 o 180 días según modalidad): {pt['a_tiempo_IC95']},
+  entre {pt['proyectos_con_plazo_vencido']} proyectos cuyo plazo ya venció (hoja plazo).
+
+4. DIFERENCIAS ENTRE GRUPOS (figuras 2 y 3, hoja logrank)
+Por modalidad:
+{lineas_mod}
+- Más rápido: {rapido['grupo']} (mediana {rapido['mediana_dias']:.0f} días). Más lento: {lento['grupo']} (mediana {lento['mediana_dias']:.0f} días).
+Pruebas log-rank (H0: las curvas de liquidación son iguales):
+{lr_txt}
+Estas comparaciones son de un factor a la vez; el modelo de la sección 5 los considera juntos.
+
+5. MODELO MULTIVARIABLE: EFECTO DE CADA FACTOR MANTENIENDO LOS DEMÁS CONSTANTES (figura 4, hojas supuestos y modelo)
+{explicacion_modelo}
+- Concordancia (índice C): {conc:.2f} (0,5 = azar, 1 = ordena perfecto a los proyectos por su tiempo).
+Factores asociados a tardar MÁS (p < 0,05):
+{fmt(mas_lento)}
+Factores asociados a tardar MENOS (p < 0,05):
+{fmt(mas_rapido)}
+- La categoría "Sin dato" (proyectos sin valor o sin duración registrada) se incluye en el modelo
+  para no perder esos proyectos, pero no se interpreta: refleja un problema de registro, no de gestión.
+"""

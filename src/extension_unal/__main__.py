@@ -14,14 +14,14 @@ import warnings
 
 import pandas as pd
 
-from . import m0_calidad, m6_series
+from . import m0_calidad, m3_supervivencia, m6_series
 from .config import cargar_config
 from .integracion import cargar_e_integrar
 from .reporte import escribir_excel, escribir_texto
 
 warnings.filterwarnings("ignore")
 
-MODULOS = ["m0", "m6"]
+MODULOS = ["m0", "m3", "m6"]
 
 
 def columnas_integradas(p: pd.DataFrame) -> list[str]:
@@ -59,6 +59,15 @@ def main(argv: list[str] | None = None) -> None:
         escribir_excel(tablas, sub / "M0_calidad.xlsx", "M0 Integración y calidad - " + titulo,
                        m0_calidad.DESCRIPCIONES)
         escribir_texto(texto, sub / "M0_lectura.txt")
+        print(f"  -> {sub}")
+
+    if "m3" in args.modulos:
+        print("M3 supervivencia...")
+        sub = carpeta / "M3_supervivencia"
+        r = m3_supervivencia.ejecutar(datos, sub)
+        escribir_excel(r.tablas, sub / "M3_supervivencia.xlsx", "M3 Supervivencia - " + titulo,
+                       m3_supervivencia.DESCRIPCIONES)
+        escribir_texto(r.lectura, sub / "M3_lectura.txt")
         print(f"  -> {sub}")
 
     if "m6" in args.modulos:

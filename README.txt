@@ -57,6 +57,10 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       M0_lectura.txt          explicación de los resultados en lenguaje sencillo (empezar aquí)
       M0_calidad.xlsx         7 hojas: indicadores clave, cobertura, estados cruzados,
                               concordancia, discrepancias, problemas de registro, muestra de auditoría
+  M3_supervivencia/
+      M3_lectura.txt          explicación del análisis de tiempo hasta la liquidación (empezar aquí)
+      M3_supervivencia.xlsx   población, curvas, plazo, log-rank, supuestos y modelo
+      1_liquidacion_total.png ... 4_modelo_factores.png
   M6_series/
       M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
       M6_series.xlsx          serie, preparación, identificación, coeficientes, diagnóstico,
@@ -90,6 +94,7 @@ Pruebas: pytest (usan los archivos de data/raw).
         integracion.py        cruce y universo integrado
         estadistica.py        Wilson, kappa, chi-cuadrado, asignación de Neyman
         m0_calidad.py         módulo M0
+        m3_supervivencia.py   módulo M3
         m6_series.py          módulo M6
         reporte.py            salida a Excel
         __main__.py           punto de entrada
@@ -104,7 +109,7 @@ Pruebas: pytest (usan los archivos de data/raw).
     M0 Integración y calidad    Cruce, concordancia, discrepancias, muestra de auditoría    Listo
     M1 Capacidades              Qué se contrata, con quién y por cuánto                     Pendiente
     M2 Redes                    Grafos director-entidad y facultad-entidad                  Pendiente
-    M3 Supervivencia            Kaplan-Meier, log-rank y Cox del tiempo a liquidación       Pendiente
+    M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
     M4 Indicadores por actor    Tasas con IC, contracción, embudos, observado/esperado      Pendiente
     M5 Alerta temprana          Logit, LASSO, Random Forest; validez de las alertas         Pendiente
     M6 Series de tiempo         Proyectos que inician por mes; Box-Jenkins con intervención Listo
