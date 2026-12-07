@@ -1,0 +1,382 @@
+DICCIONARIO Y DIAGNÓSTICO DE LOS DATOS DEL PROYECTO
+Integración Hermes – Quipu (proyectos de extensión, Universidad Nacional de Colombia)
+Revisión: 6 de diciembre de 2026
+======================================================================
+
+0. INVENTARIO DE ARCHIVOS
+----------------------------------------------------------------------
+Archivo                                    Tamaño    Registros
+20260311_QUIPU_AMAZONIA.TXT                200 KB    141 filas
+20260311_QUIPU_BOGOTA.TXT                  6,3 MB    5.133 filas
+20260311_QUIPU_CARIBE.TXT                  93 KB     55 filas
+20260311_QUIPU_DELAPAZ.TXT                 38 KB     25 filas
+20260311_QUIPU_MANIZALES.TXT               582 KB    435 filas
+20260311_QUIPU_MEDELLIN.TXT                1,5 MB    1.217 filas
+20260311_QUIPU_ORINOQUIA.TXT               185 KB    105 filas
+20260311_QUIPU_PALMIRA.TXT                 336 KB    259 filas
+   Total Quipu: 7.370 filas, 7.084 proyectos (Empresa + Código)
+Reporte_Hermes_Proyectos_Nivel_Nacional.xlsx  3,9 MB  14.476 proyectos x 48 columnas
+Reporte_Hermes_contratos_RUP.xlsx             4,9 MB  26.495 filas x 33 columnas (4.829 contratos)
+Consolidado_de_alertas.xlsx (Hermes)          77.799 eventos x 16 columnas (4.767 proyectos)
+Automatizacion_UNAL.ipynb                  26 celdas (13 de código, unas 1.800 líneas)
+Automatizacion_MANIZALES.ipynb             53 celdas (29 de código, unas 1.500 líneas)
+
+Fecha de corte común: 3 de noviembre de 2026.
+  - El "20260311" del nombre de los TXT está en formato AAAADDMM (2026-11-03), no
+    en 11 de marzo. Lo confirman tres cosas: la "Fec Crea" más reciente en Quipu es
+    03-NOV-26, el notebook nacional usa FECHA_CORTE_MANUAL = "2026_11_03", y el
+    Hermes trae FECHA CORTE = 2026-11-04.
+  - Falta el Quipu de TUMACO. El notebook nacional sí lo procesa (9 sedes); aquí
+    solo hay 8.
+
+
+1. REPORTES QUIPU (sistema financiero), 8 archivos .TXT
+----------------------------------------------------------------------
+1.1 Estructura física
+  - Separador: llave "{". Cada línea termina en "{".
+  - Fin de línea CRLF. Una línea equivale a un registro; no hay registros partidos
+    en varias líneas.
+  - Formato atípico: cada línea repite los 25 nombres de campo y luego trae los 25
+    valores (50 campos por línea). Por eso los notebooks descartan las columnas
+    0 a 24 y la última columna vacía.
+  - Codificación: todos los archivos son UTF-8 válido, pero cinco traen el
+    carácter de reemplazo U+FFFD (se muestra como "�") en lugar de tildes y ñ.
+    Ese daño viene de la exportación y no se puede revertir.
+      Con daño:  Bogotá (62.003 casos), Medellín (15.527), Manizales (6.278),
+                 Palmira (3.472), La Paz (518)
+      Limpios:   Amazonía, Caribe, Orinoquía
+    Los notebooks leen con encoding='latin1' y luego aplican ftfy.fix_text. Eso
+    corrige el mojibake, pero no recupera el "�". Para cruzar por nombre de
+    proyecto o de director hay que normalizar quitando tildes y "�".
+  - Las fechas vienen como texto DD-MON-YY en inglés (24-JAN-05); se leen con
+    format='%d-%b-%y'. Los montos son enteros sin separador de miles.
+  - Valores nulos en texto: "", ".", "..", ",", "-" (los notebooks los convierten
+    a NaN).
+
+1.2 Granularidad (hallazgo clave)
+  - Una fila corresponde a un proyecto y una fuente de financiación. Si un
+    proyecto tiene varios financiadores, aparece en varias filas: 168 proyectos
+    repetidos, con hasta 41 filas cada uno.
+  - Dentro del mismo proyecto, todos los atributos del proyecto se mantienen
+    (nombre, fechas, valor, estado, director). Solo cambian los 5 campos de la
+    fuente: Tp Emp Int Ext, Valor Emp Apo Int Ext, ContratoAsoc, Nit Fte Fiancic
+    y Nombre Fte Financl.
+  - "Codigo Proy" NO es único a nivel nacional. Hay 34 códigos usados por
+    empresas distintas para proyectos distintos (10 de ellos aparecen en archivos
+    de sedes diferentes, p. ej. 309010022250 en Bogotá y en Medellín). La llave
+    única es (Empresa, Codigo Proy).
+  - No hay filas duplicadas al 100 %.
+
+1.3 Diccionario de campos
+  Empresa              Código de 4 dígitos de la unidad ejecutora o fondo (33 valores). Codifica la sede:
+                       1xxx=La Paz (1211), 2xxx=Bogotá (2004, 2011–2021), 3xxx=Medellín (3010–3015),
+                       4xxx=Manizales (4010–4014), 5xxx=Palmira (5011–5013), 6xxx=Amazonía (6010, 6060, 6061),
+                       7xxx=Orinoquía (7010, 7060), 8xxx=Caribe (8010).
+  Nombre Empresa       Facultad o fondo (p. ej. "FACULTAD DE MINAS SEDE MEDELLIN", "FONDO ESTAMPILLA MANIZALES").
+  Sede                 Nombre de la sede. Excepción: en La Paz dice "NACIONAL".
+  Codigo Proy          10–12 dígitos, sin nulos. Los 3 primeros dígitos indican la modalidad:
+                         301–307 INACTIVO-(modalidades antiguas)  308 Proyectos de innovación
+                         309 Servicios académicos                 310 Servicios de educación
+                         311 Educación continua                   312 Servicio docente asistencial
+                         313 Creación artística                   314 Extensión solidaria
+                         315 Prácticas y pasantías                316 Cooperación internacional
+                         317 Fondo Nacional de Extensión Solidaria 318 Fondo de riesgos
+                       Los códigos 2xx (315 proyectos, casi todos de Amazonía, Orinoquía, Palmira y
+                       Caribe) NO son de extensión; parecen de investigación. Los notebooks los
+                       descartan y solo uno de ellos está en Hermes.
+  Nombre Proy          Texto libre de hasta 500 caracteres. En Medellín (541 proyectos), Bogotá (65) y
+                       La Paz (11) el nombre incluye el código Hermes ("H: 53293" o "HERMES 53244").
+                       De esos códigos, 571 existen en Hermes y 538 apuntan al mismo Código Quipu.
+  Fec Crea             Fecha de creación en Quipu (de 2002 a 03-NOV-26).
+  Tp Emp Int Ext       INTERNA (3.982) o EXTERNA (3.388). Es el tipo de la fuente de la fila.
+  Valor Emp Apo Int Ext Aporte de esa fuente. Hay 23 ceros y 138 aportes de 1 peso (marcadores).
+  ContratoAsoc         Texto libre con el contrato o convenio; vacío en 3.980 filas.
+  Nit Fte Fiancic      NIT del financiador. Cuando la fuente es interna, el NIT es el código de una
+                       empresa UNAL (p. ej. 4012).
+  Nombre Fte Financl   Nombre del financiador (919 valores).
+  Area Resp / Nombre Area  Código de 9 dígitos y nombre de la UAB responsable.
+  Nit Direct / NombreDirect  Cédula y nombre del director, en formato "APELLIDOS NOMBRES" y en mayúsculas.
+  Doc Aprob / Nro Aprob / Fecha Aprob  Acto de aprobación (resolución, contrato…); texto muy heterogéneo.
+  Fecha Inicio / Fecha Fin  Fechas del proyecto en Quipu. "Fecha Fin" va de 2017 a 2037; el reporte
+                       trae casi solo proyectos con fin en 2019 o después (hay 11 de 2017–2018).
+  Dias                 Exactamente Fecha Fin − Fecha Inicio, en el 100 % de los casos. Es redundante.
+                       Hay 1 caso negativo, con fin anterior al inicio.
+  Valor Proy           Valor total del proyecto. Hay 14 ceros y 10 de 1 peso.
+                       Comparada con Valor Proy, la suma de aportes es igual en 38,7 %, menor en 53,5 %
+                       y mayor en 7,7 %. Los aportes no cuadran con el total.
+  Estado Py            LIQUIDADO 4.988 | ACTIVO 2.068 | X 28 (en proyectos). "X" son proyectos
+                       creados o anulados recientemente (2024–2026); el notebook nacional los excluye
+                       si no tienen Hermes y se crearon en el año del corte.
+                       825 filas ACTIVO tienen Fecha Fin anterior al corte.
+  Objeto Gral Proy / Resultado Proy  Texto largo (hasta 4.000 caracteres); 661 y 763 vacíos respectivamente.
+
+
+2. REPORTE HERMES DE PROYECTOS – NIVEL NACIONAL (.xlsx)
+----------------------------------------------------------------------
+Una hoja ("Reporte Avance"), 14.476 filas x 48 columnas. Una fila es un proyecto.
+Llave primaria: CÓDIGO HERMES (entero de 4–5 dígitos, 100 % único).
+
+2.1 Bloques de campos
+  Control:      REPORTE PROYECTO (constante), FECHA CORTE (2026-11-04),
+                PRIORIDAD/BANDERA (ALTA=red 13.425, BAJA=green 954, MEDIA=orange 97; las dos
+                columnas son equivalentes), PORCENTAJE CUMPLIMIENTO (casi siempre 0; 3.168
+                valores entre 0 y 1, más valores atípicos: 13.340.980 y −0,67).
+  Llaves:       CÓDIGO HERMES; CÓDIGO QUIPU (vacío en 7.687 = 53 %; 37 con valor 0; largos
+                anómalos de 1, 5, 7 y 13 dígitos); CÓDIGO EMPRESA (43 valores; vacío en 7.608).
+  Organización: SEDE (9 sedes, más "Sede Pruebas" con 7 registros de prueba y 3 nulos),
+                FACULTAD (vacía en 1.103; los notebooks la completan con UAB RESPONSABLE),
+                UAB RESPONSABLE (177 valores).
+  Clasificación: MODALIDAD (Educación Continua y Permanente 7.602, Servicios Académicos 6.124,
+                Extensión Solidaria 404, …), SUBMODALIDAD (29; 4.550 vacíos), ORIGEN DE LA
+                PROPUESTA (15), TIPOLOGIA ECP (Cerrado/Abiertas al público), ORDEN_ENTIDAD.
+  Estado:       ESTADO HERMES = "<fase>. <nombre fase> - <subestado>"; 15 combinaciones:
+                  3. Liquidación - Liquidado                         5.377
+                  1. Formulación & Legalización - Propuesta desistida 4.089
+                  2. Ejecución - (en ejecución)                      1.226
+                  1. Formulación & Legalización - (en curso)           831
+                  1. … Estudio de mercado finalizado                   765
+                  3. Liquidación - (en proceso)                        697
+                  1. … Prospecto no autorizado por la DNEIPI           674
+                  2. Ejecución - Derogado                              395
+                  y otros 7 subestados de rechazo o desistimiento con menos de 160 registros.
+                Ojo: los estados "en curso" terminan en "- " con un espacio final y a veces con
+                \xa0. Los notebooks limpian ese espacio antes de comparar.
+  Contraparte:  ENTIDAD CONTRATANTE en formato "N.I.T. 8300279041 - NOMBRE" (también C.C., T.I.,
+                etc.); el NIT va pegado al dígito de verificación. TIPO y NUMERO ACUERDO VOLUNTADES.
+  Personas:     DIRECTOR / SUPERVISOR en formato " Nombres Apellidos", con espacio inicial y
+                mayúsculas mezcladas; DOCUMENTO en formato "C.C. 12345678".
+  Fechas:       FECHA INICIO, FECHA FIN EJECUCIÓN, FECHA LIQUIDACIÓN QUIPU, AÑO FIN PROYECTO,
+                FECHA CREACIÓN PROYECTO (desde 2017-01-16), FECHA RESOLUCIÓN LIQUIDACIÓN,
+                FECHA FIN PROCESO LIQUIDACIÓN. Están vacías en cerca de 33 % de los proyectos
+                (los que no pasaron de formulación).
+                FECHA LIQUIDACIÓN QUIPU es FECHA FIN EJECUCIÓN + 60 días (casi siempre en
+                Educación Continua) o + 180 días (casi siempre en Servicios Académicos). Es un plazo
+                calculado, no una fecha real.
+  Finanzas:     VALOR PROYECTO = TOTAL INGRESOS = INGRESOS INTERNOS + INGRESOS EXTERNOS (100 %).
+                COSTOS DIRECTOS + TRANSFERENCIAS PLANEADAS = TOTAL INGRESOS en 88 %.
+                TRANSFERENCIAS EJECUTADAS, DISTRIBUYE COSTOS INDIRECTOS, TRANSFERENCIAS MENORES
+                (solo "SI"). FUENTE FINANCIACIÓN es texto multivalor separado por comas, con
+                22 combinaciones.
+  Liquidación:  NÚMERO y FECHA RESOLUCIÓN LIQUIDACIÓN.
+  Talento:      NÚMERO ESTUDIANTES / DOCENTES VINCULADOS (más del 75 % vacío).
+
+
+3. REPORTE HERMES DE CONTRATOS RUP (.xlsx)
+----------------------------------------------------------------------
+Una hoja, 26.495 filas x 33 columnas, 4.829 contratos distintos.
+  - Granularidad: una fila por contrato, clasificación UNSPSC y documento soporte, con
+    5,5 filas por contrato en promedio y hasta 72. Hay 72 filas 100 % duplicadas.
+    Para analizar contratos hay que deduplicar por ID CONTRATO.
+  - ID PROYECTO = CÓDIGO HERMES. Hay 2.678 contratos con ID PROYECTO; 2.673 existen en
+    Hermes, y la relación es 1 contrato por proyecto. Su CÓDIGO QUIPU coincide con el
+    de Hermes en 2.662 casos.
+  - 2.151 contratos no tienen ID PROYECTO. Son contratos históricos de 2000 a 2017,
+    previos a Hermes, cargados solo para el RUP; en 1.728 de ellos el CÓDIGO QUIPU es 0.
+  - Campos: SEDE, FACULTAD, UAB, CONTRATO No., CONTRAPARTIDA EN ESPECIE (S/N), NIT y
+    NOMBRE ENTIDAD CONTRATANTE (NIT en formato "N.I.T. - 890800128-6"), OBJETO, FECHAS
+    de inicio, fin y suscripción (contratos de 2000 a 2026), DURACIÓN en meses
+    (= (fin − inicio)/30), VR. CONTRATO EJECUTADO EN PESOS (mediana de 175 millones;
+    máximo de 38.156 millones), VR. EN SALARIOS MÍNIMOS = pesos / SMLV, VR. SMLV y AÑO
+    DEL SMLV (= año de FECHA FIN, 100 %).
+  - Estado del contrato: CERTIFICADO EN RUP 2.690, GUARDADO PARCIAL 752,
+    NO ACTUALIZABLE 550, EN TRÁMITE CÁMARA DE COMERCIO 320, DEVUELTO 272,
+    PENDIENTE ACTUALIZAR RUP 242, VERIFICADO DNEIPI 3.
+  - UNSPSC: código de 6 dígitos más SEGMENTO, FAMILIA y CLASE (498 clases), con estado
+    CERTIFICADO, EN PROCESO o NO CERTIFICADO.
+  - ENLACE DOCUMENTO SOPORTE es HTML embebido (<object …>); el identificador del
+    archivo está en "i_id=NNNNN".
+  - OBSERVACIONES: texto de revisión (p. ej. "valor y objeto no coinciden").
+  - FECHA DE ACTUALIZACIÓN RUP es texto DD/MM/AA y tiene 10 fechas de corte distintas.
+
+
+4. NOTEBOOKS DE INTEGRACIÓN
+----------------------------------------------------------------------
+4.1 Automatizacion_UNAL.ipynb (nacional, Google Colab)
+  Entradas: Quipu de 9 sedes y dos Hermes (Bogotá y "Sedes"), leídos desde un
+    Google Sheet de enlaces (pestañas DatosEntrada, Salidas y ProyectosExcepcion).
+  Limpieza Quipu:
+    - Lectura latin1 + ftfy; descarta los 25 encabezados repetidos; parsea fechas.
+    - Crea Modalidad con los 3 primeros dígitos y elimina los que no son 3xx.
+    - Solo en Bogotá: excluye 13 códigos fijos y 24 pares (código, empresa); elimina
+      duplicados con pick_best (prefiere fuente EXTERNA con contrato y NIT mayor que
+      10.000, luego Empresa = NIT de la fuente, luego el contrato más largo); homologa
+      nombres de facultad.
+    - En las demás sedes solo hace drop_duplicates; pick_best está comentado, así que
+      los proyectos con varias fuentes quedan repetidos.
+  Limpieza Hermes: filtra por SEDE, completa FACULTAD con UAB; en Bogotá homologa
+    facultades y excluye el código Hermes 56949.
+  Cruce: outer join por CÓDIGO QUIPU únicamente, sin empresa. Los campos comunes se
+    resuelven con primer_valor_no_vacio (prioridad Hermes).
+  Reglas de negocio:
+    - Filtro de "activos": quita Formulación, Derogado y Liquidado en Hermes cuando
+      Quipu no está ACTIVO, y quita Quipu LIQUIDADO sin Hermes.
+    - COLOR ALERTA por meses completos desde FECHA FIN EJECUCIÓN HERMES hasta el corte:
+      0–6 Verde, 7–10 Amarillo, 11–15 Naranja, 16–25 Rojo, más de 25 Vinotinto.
+      Sin fecha fin en Hermes, el color depende del año de inicio: antes de 2024
+      Vinotinto, 2024 Rojo, 2025 en adelante Verde.
+    - ESTADO SEGUIMIENTO: PENDIENTE QUIPU (Hermes liquidado y Quipu no), PENDIENTE
+      HERMES (lo inverso), ACTIVO, VENCIDO, ALERTA DE EXTEMPORANEIDAD. TSL marca
+      PENDIENTE QUIPU, PENDIENTE HERMES y VENCIDO. La lista ProyectosExcepcion fuerza
+      ACTIVO.
+    - Estado X: excluye los proyectos X sin Hermes creados en el año del corte.
+  Salidas: Google Sheet "Matriz destino" con las pestañas UNIFICADO TOTAL, UNIFICADOS
+    ACTIVOS, Datos combinados y una por sede, más un Excel por sede (hojas Hermes,
+    Quipu y Cruce_Datos) subido a Drive.
+  Corrida registrada con corte 2026-11-03: 15.699 filas en el unificado total y
+    2.433 activos (Bogotá 1.739, Medellín 438, Manizales 130, …), 12 excluidos por X.
+
+4.2 Automatizacion_MANIZALES.ipynb (sede Manizales, más detallado)
+  Entradas: Quipu, Hermes "Reporte Avance" y un tercer archivo que NO está en lo
+    entregado: "Consolidado de alertas.xlsx", el historial de alertas de Hermes.
+    El parámetro SEP_QUIPU dice "\t", pero el TXT real usa "{".
+  Diferencias con el nacional:
+    - Aplica pick_best a todos los proyectos (397 proyectos Quipu de 435 filas).
+    - Toma la fecha de corte de la columna FECHA CORTE de Hermes (la corrida
+      registrada es del 2026-11-22).
+    - Crea un diagnóstico: ESTADO HERMES ESPERADO según fechas; CORRESPONDENCIA
+      (Acorde o retraso en formulación, ejecución o liquidación); ACCIÓN A REALIZAR
+      (1. LIQUIDAR … 8. N/A Desistido); GRUPO DE GESTIÓN (grupos 1–6, "Ya
+      gestionado" y "Otro grupo"), con un corte histórico en 2021-11-30.
+    - Calcula meses vencidos de fin de ejecución y de liquidación Quipu, con un
+      semáforo de 6 niveles (umbrales 0/6/10/15/25).
+    - Pivotea 13 tipos de alerta Hermes (último estado por proyecto y tipo) y suma
+      TOTAL ALERTAS ACTIVAS.
+    - Publica en un Sheet HISTÓRICO acumulativo y en un Sheet por facultad, con
+      columnas de gestión manual y listas desplegables. Conserva gestiones de cortes
+      anteriores.
+  Corrida registrada: 663 proyectos en el unificado total, 191 con gestión pendiente
+    (82 "1. LIQUIDAR", 70 "No registrado en HERMES").
+
+
+5. CRUCE HERMES – QUIPU (verificado con los archivos entregados)
+----------------------------------------------------------------------
+  - Hermes con CÓDIGO QUIPU: 6.789 proyectos (6.688 códigos distintos). 60 códigos
+    Quipu están asignados a más de un proyecto Hermes (125 filas, sobre todo
+    liquidados), lo que duplica filas en un join por código.
+  - De los 7.084 proyectos Quipu, 5.462 (77 %) tienen un proyecto en Hermes con el
+    mismo código, y 5.446 coinciden en código y empresa. Cobertura de los proyectos
+    3xx (extensión) por sede:
+      Bogotá 4.047/4.860 (83 %)  Medellín 953/1.200 (79 %)  Manizales 302/397 (76 %)
+      Palmira 79/126 (63 %)      Caribe 30/53 (57 %)       Orinoquía 33/64 (52 %)
+      La Paz 11/25 (44 %)        Amazonía 6/44 (14 %)
+  - Hay 1.265 proyectos Hermes con código Quipu que no aparecen en el TXT. Casi todos
+    terminaron entre 2013 y 2018: el reporte Quipu no incluye proyectos con fin
+    anterior a 2019, así que no se trata de errores. Los 8 de Tumaco no cruzan porque
+    falta el archivo de esa sede.
+  - Estados cruzados (proyectos que casan en código y empresa):
+                                ACTIVO  LIQUIDADO   X
+      2. Ejecución -               923        101   9
+      2. Ejecución - Derogado       25        269   0
+      3. Liquidación - (proceso)   468        176   0
+      3. Liquidación - Liquidado   185      3.283   1
+    Las celdas fuera de la diagonal son las inconsistencias que persiguen los
+    notebooks (PENDIENTE QUIPU / PENDIENTE HERMES).
+  - Valor: Hermes VALOR PROYECTO = Quipu Valor Proy solo en 38,7 % de los casos.
+    Quipu es mayor en 55,8 %, lo que apunta a adiciones registradas solo en Quipu;
+    la mediana del cociente Hermes/Quipu es 0,99 y el percentil 5 es 0,42.
+  - Fechas: el inicio coincide en 56 % de los casos; el fin casi nunca (1,7 %). La
+    "Fecha Fin" de Quipu es en mediana 482 días posterior a FECHA FIN EJECUCIÓN de
+    Hermes, porque incluye prórrogas y el plazo de liquidación. Tampoco coincide con
+    FECHA LIQUIDACIÓN QUIPU de Hermes (5,6 %).
+  - Los nombres de proyecto y director tienen formato distinto en cada sistema
+    (mayúsculas sin tildes con "�" frente a mayúsculas mezcladas con tildes; orden
+    apellido-nombre frente a nombre-apellido). Para cruzarlos se necesita
+    normalización o coincidencia aproximada.
+
+
+6. PUNTOS DE CALIDAD A TENER EN CUENTA
+----------------------------------------------------------------------
+  1. La llave Quipu es (Empresa, Codigo Proy). Los notebooks cruzan solo por código.
+  2. Quipu tiene una fila por fuente; hay que deduplicar o agregar antes de cruzar.
+  3. Hermes tiene 60 códigos Quipu compartidos por varios proyectos y 37 en cero.
+  4. Hermes incluye registros de "Sede Pruebas" (7) y 3 sin sede, que deben excluirse.
+  5. Los textos de cinco sedes tienen tildes perdidas sin posibilidad de recuperación.
+  6. Las fechas de fin de Hermes y Quipu miden cosas distintas.
+  7. Hay montos de 0 y 1 peso que funcionan como marcadores, no como valores reales.
+  8. 825 filas de Quipu siguen en estado ACTIVO con la fecha fin vencida.
+  9. El PORCENTAJE CUMPLIMIENTO de Hermes es prácticamente inutilizable: casi todo es 0
+     y hay valores atípicos.
+ 10. Falta el Quipu de Tumaco. El "Consolidado de alertas" se recibió después y se
+     describe en la sección 7.
+
+
+7. CONSOLIDADO DE ALERTAS HERMES (Consolidado_de_alertas.xlsx)
+----------------------------------------------------------------------
+Una hoja ("consolidado-de-alertas"), 77.799 filas x 16 columnas, cobertura nacional.
+Es el insumo que usa el notebook de Manizales en procesar_alertas().
+
+7.1 Naturaleza y granularidad
+  - Es un LOG histórico de eventos: cada fila registra un cambio de estado de una
+    alerta en un proyecto. No es una foto al corte.
+  - Periodo: del 29-oct-2021 al 03-nov-2026 08:31 (mismo corte que Quipu). Eventos
+    por año: 2021 6.687 | 2022 11.566 | 2023 16.529 | 2024 14.930 | 2025 11.300 |
+    2026 16.787. Hay días de recálculo masivo (13-abr-2026: 4.951 eventos; 8-ago-2022,
+    29-oct-2021, …).
+  - El 99,3 % de los eventos son del usuario "SISTEMA HERMES"; unos 560 los registran
+    personas, sobre todo en ALERTA RIESGO. Solo hay 1 fila duplicada.
+  - Granularidad: proyecto x tipo de alerta x fecha. En las alertas de producto
+    también hay una dimensión por producto (ID PRODUCTO) y en las de riesgo una
+    por riesgo (ID RIESGO).
+  - Hay 4.767 proyectos (Bogotá 3.334, Medellín 776, Manizales 277, Palmira 199,
+    Caribe 63, Orinoquía 40, La Paz 39, Tumaco 23, Amazonía 12, Pruebas 3).
+    De ellos, 4.764 existen en el reporte Hermes de proyectos, y su CÓDIGO QUIPU
+    coincide con el de Hermes en 4.157 de 4.161. Todos están en Ejecución o
+    Liquidación: el 62 % de los proyectos Hermes en esas fases tiene al menos una
+    alerta en el histórico.
+
+7.2 Campos
+  CÓDIGO HERMES        Llave hacia el reporte de proyectos.
+  OBSERVACIÓN          Constante ("Observaciones"). El nombre de columna está duplicado:
+                       pandas renombra el segundo como "OBSERVACIÓN.1".
+  SEDE, FACULTAD, UAB RESPONSABLE, NOMBRE PROYECTO   Copia de los atributos del proyecto.
+  CÓDIGO QUIPU         Texto (no número); vacío en 5.280 filas.
+  ID PRODUCTO, PRODUCTO  Producto comprometido. Se llena en el 93,5 % de las alertas de
+                       producto y en ENTREGADO SATISFACCIÓN. Cada proyecto tiene en
+                       mediana 2 productos, con un máximo de 326.
+  ID RIESGO, RIESGO    Solo en ALERTA RIESGO (386 filas).
+  ALERTA OBSERVADA     13 tipos. El nombre de columna termina en espacio ("ALERTA OBSERVADA ").
+  OBSERVACIÓN.1        Texto "La alerta ha cambiado (a) estado <estado>"; repite el estado.
+  USUARIO QUE REALIZÓ LA OBSERVACIÓN   SISTEMA HERMES o el nombre de una persona.
+  FECHA DE OBSERVACIÓN Fecha y hora del evento.
+  ESTADO AL MOMENTO DE LA OBSERVACIÓN  Valor de la alerta. Su formato es distinto en cada tipo:
+
+  Tipo (eventos)                                  Formato del estado
+  ALERTA POR PRODUCTO ACADÉMICO Y/O CONTRACTUAL   "Baja (1 dia(s))", "Moderada (5 días)", "Alta (186 días)"
+     (28.553)
+  ALERTA DILIGENCIAMIENTO INFORME DE AVANCE       "30 días", "0 días"
+     (11.828)
+  ALERTA LIQUIDACIÓN (11.710)                     "meses 4", "meses 0"
+  ALERTA TRANSFERENCIA (8.029)                    "Meses 4- Transferencias 0%" o, en registros viejos,
+                                                  "46 meses - 18%"
+  ALERTA DOCENTE (5.432)                          Número de docentes ("2", "3") o "-". Nunca toma el valor
+                                                  "Inactiva"; parece un conteo más que una alerta.
+  ALERTAS RETRASO TECNICO (4.513)                 "Alta (100%)", "Moderada (21.98%)", "Sin información", " "
+  ALERTAS RETRASO FINANCIERO (3.150)              Igual que el anterior, pero con coma decimal: "Alta (29,51%)"
+  ALERTA PRORROGAS (1.478) / ADICIONES (624)      " Alto  63,79% - Modificaciones (2)" (espacios dobles)
+  ALERTA ENTREGADO SATISFACCIÓN (749)             "No", " "
+  ALERTA CAMBIO DE SUPERVISOR (672) / DIRECTOR    "Número de cambios: 1"
+     (481)
+  ALERTA RIESGO (580)                             " ", "Sin información"
+  En todos los tipos, "Inactiva" indica que la alerta se apagó.
+  Para analizar estos estados hay que extraer de cada tipo el nivel (Baja, Moderada
+  o Alta), el número (días, meses o porcentaje) y la cantidad de modificaciones o
+  cambios, con reglas específicas por tipo.
+
+7.3 Cómo lo usa el notebook de Manizales y qué conviene revisar
+  - Filtra SISTEMA HERMES, toma el último evento por (proyecto, tipo), marca como
+    inactivos algunos estados y pivotea a una columna por tipo.
+  - Verificado: al replicar la lógica con este archivo, Manizales da 195 proyectos
+    con al menos una alerta activa, igual que la corrida registrada. En total hay
+    277 proyectos de Manizales con alertas en el histórico; el notebook imprime 195
+    como total porque pivot_table descarta los proyectos cuyas alertas están todas
+    inactivas. A nivel nacional, 3.422 de 4.767 proyectos tienen alguna alerta activa.
+  - Puntos débiles de la regla:
+    * Cuenta como alerta activa estados que no lo son: "Sin información" (161 en
+      retraso técnico y 38 en retraso financiero), "No" en entregado a satisfacción
+      (67), "Número de cambios: 0" (11) y vacíos en retraso financiero y en riesgo.
+    * ALERTA DOCENTE queda siempre activa, porque su valor es un conteo.
+    * En las alertas de producto mezcla todos los productos y se queda con el último
+      evento de cualquiera de ellos. Se pierde el estado por producto.
+    * En 802 combinaciones (proyecto, tipo) hay varios eventos con la misma fecha y
+      hora máxima, así que el "último" se escoge arbitrariamente.
+    * Ignora las alertas de riesgo registradas a mano por personas.

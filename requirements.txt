@@ -1,0 +1,11 @@
+pandas>=2.1
+numpy>=1.26
+scipy>=1.11
+openpyxl>=3.1
+statsmodels>=0.14
+lifelines>=0.29
+scikit-learn>=1.4
+networkx>=3.2
+plotly>=5.20
+matplotlib>=3.8
+pytest>=8

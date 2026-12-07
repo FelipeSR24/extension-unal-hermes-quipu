@@ -1,0 +1,29 @@
+# Configuración del análisis de proyectos de extensión (Hermes - Quipu)
+# Las rutas son relativas a la carpeta del proyecto.
+
+[rutas]
+datos = "data/raw"      # aquí se copian los archivos exportados de cada corte
+salidas = "outputs"     # aquí se escriben los resultados
+
+[archivos]
+# Patrones de búsqueda dentro de la carpeta de datos (no distinguen mayúsculas).
+# Quipu: un TXT por sede; la sede se toma del nombre del archivo (..._QUIPU_MANIZALES.TXT).
+quipu = "*QUIPU_*.TXT"
+# Hermes proyectos: uno o varios Excel (p. ej. Bogotá y Sedes por separado); se concatenan.
+hermes_proyectos = "*Hermes*Proyectos*.xlsx"
+hermes_rup = "*RUP*.xlsx"
+alertas = "*alertas*.xlsx"
+
+[analisis]
+# Sede a analizar. Vacío = toda la universidad.
+# Valores: AMAZONIA, BOGOTA, CARIBE, LA_PAZ, MANIZALES, MEDELLIN, ORINOQUIA, PALMIRA, TUMACO
+sede = ""
+# Fecha de corte (AAAA-MM-DD). Vacío = se toma de la columna FECHA CORTE de Hermes.
+fecha_corte = ""
+# Semilla para todo lo aleatorio (muestras, particiones).
+semilla = 2026
+
+[calidad]
+# Muestra de auditoría: margen de error y confianza para estimar la tasa de inconsistencia.
+margen_error = 0.05
+confianza = 0.95

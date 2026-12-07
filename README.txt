@@ -1,0 +1,102 @@
+PROYECTOS DE EXTENSIÓN UNAL: HERMES + QUIPU
+===========================================
+
+Análisis estadístico replicable de los proyectos de extensión de la Universidad Nacional de
+Colombia, con datos integrados de Hermes (seguimiento técnico y administrativo) y Quipu
+(sistema financiero). Trabajo final de la Especialización en Estadística (UNAL Manizales, 2026)
+y del curso de Series de Tiempo.
+
+El mismo código corre para toda la universidad o para una sola sede.
+
+
+1. INSTALACIÓN (una sola vez)
+-----------------------------
+Requisitos: Python 3.11 o superior y VS Code con la extensión de Python.
+
+En una terminal de VS Code, ubicada en esta carpeta:
+
+    python -m venv .venv
+    .venv\Scripts\activate              (Windows)
+    source .venv/bin/activate           (macOS / Linux)
+    pip install -e ".[completo,dev]"
+
+Después, en VS Code: Ctrl+Shift+P > "Python: Select Interpreter" > elegir el de .venv.
+
+
+2. DATOS
+--------
+Copie los archivos exportados de cada corte en la carpeta data/raw/:
+
+    Archivo                          Patrón que se busca                       Obligatorio
+    Quipu, un TXT por sede           *QUIPU_*.TXT (la sede sale del nombre,    Sí
+                                     p. ej. ..._QUIPU_MANIZALES.TXT)
+    Hermes, reporte de proyectos     *Hermes*Proyectos*.xlsx (pueden ser       Sí
+                                     varios; se unen)
+    Hermes, contratos RUP            *RUP*.xlsx                                No
+    Consolidado de alertas           *alertas*.xlsx                            No
+
+Los patrones se cambian en config.toml. La carpeta data/ NO se sube a GitHub.
+
+
+3. EJECUTAR
+-----------
+Desde la terminal:
+
+    python -m extension_unal                    (toda la universidad)
+    python -m extension_unal --sede MANIZALES   (una sede)
+
+O desde VS Code: pestaña "Run and Debug" > "Análisis nacional" o "Análisis por sede".
+
+Sedes válidas: AMAZONIA, BOGOTA, CARIBE, LA_PAZ, MANIZALES, MEDELLIN, ORINOQUIA, PALMIRA, TUMACO.
+
+Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
+  - proyectos_integrados.csv: universo integrado (Hermes, Quipu o ambos), una fila por proyecto.
+  - M0_calidad.xlsx: cobertura del cruce, concordancia de estados (kappa), discrepancias por
+    sede con IC de Wilson, pruebas chi-cuadrado, problemas de registro y muestra de auditoría
+    estratificada. La hoja LEEME describe cada hoja.
+
+Pruebas: pytest (usan los archivos de data/raw).
+
+
+4. REGLAS DE INTEGRACIÓN
+------------------------
+- Quipu trae una fila por proyecto y fuente de financiación; se resume a una fila por proyecto.
+- La llave de Quipu es EMPRESA + CÓDIGO: el mismo código existe en empresas distintas.
+- El cruce con Hermes se hace por empresa + código. Si no coincide, se acepta el cruce solo por
+  código cuando ese código es único en Quipu y ambos registros son de la misma sede.
+- El valor del proyecto se toma de Hermes. Quipu lo sobreestima porque, al cambiar de vigencia,
+  vuelve a sumar el saldo de la vigencia anterior.
+- Las alertas de Hermes tienen problemas de configuración: se usan como dato auxiliar.
+- Se excluyen los registros de "Sede Pruebas".
+- Con --sede, el filtro se aplica después de integrar, con la sede de Hermes (o la de Quipu si el
+  proyecto no está en Hermes). Una sede que sube solo sus archivos obtiene el mismo resultado.
+
+
+5. ESTRUCTURA
+-------------
+    config.toml               rutas, patrones de archivos, sede, fecha de corte, semilla
+    src/extension_unal/
+        config.py             lectura de la configuración
+        texto.py, sedes.py    normalización de texto, fechas y sedes
+        lectura.py            lectores de Quipu, Hermes, RUP y Alertas
+        integracion.py        cruce y universo integrado
+        estadistica.py        Wilson, kappa, chi-cuadrado, asignación de Neyman
+        m0_calidad.py         módulo M0
+        reporte.py            salida a Excel
+        __main__.py           punto de entrada
+    tests/                    pruebas
+    docs/                     diccionario de datos y diagnóstico
+    data/raw/                 archivos de entrada (no se versionan)
+    outputs/                  resultados (no se versionan)
+
+
+6. HOJA DE RUTA
+---------------
+    M0 Integración y calidad    Cruce, concordancia, discrepancias, muestra de auditoría    Listo
+    M1 Capacidades              Qué se contrata, con quién y por cuánto                     Pendiente
+    M2 Redes                    Grafos director-entidad y facultad-entidad                  Pendiente
+    M3 Supervivencia            Kaplan-Meier, log-rank y Cox del tiempo a liquidación       Pendiente
+    M4 Indicadores por actor    Tasas con IC, contracción, embudos, observado/esperado      Pendiente
+    M5 Alerta temprana          Logit, LASSO, Random Forest; validez de las alertas         Pendiente
+    M6 Series de tiempo         Inicios, liquidaciones y vencidos; SARIMA e intervención    Pendiente
+    Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro

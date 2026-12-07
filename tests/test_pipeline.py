@@ -1,0 +1,77 @@
+"""Pruebas con los datos reales de data/raw (se omiten si la carpeta está vacía)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from extension_unal.config import cargar_config
+from extension_unal.integracion import cargar_e_integrar
+from extension_unal import lectura, m0_calidad
+from extension_unal.sedes import sede_canonica
+
+RAIZ = Path(__file__).resolve().parents[1]
+DATOS = RAIZ / "data" / "raw"
+hay_datos = any(DATOS.glob("*QUIPU_*.TXT")) and any(DATOS.glob("*Hermes*Proyectos*.xlsx"))
+requiere_datos = pytest.mark.skipif(not hay_datos, reason="sin archivos en data/raw")
+
+
+def test_sedes():
+    assert sede_canonica("SEDE DE LA PAZ") == "LA_PAZ"
+    assert sede_canonica("Sede Medellín") == "MEDELLIN"
+    assert sede_canonica("DELAPAZ") == "LA_PAZ"
+    assert pd.isna(sede_canonica("Sede Pruebas"))
+
+
+@pytest.fixture(scope="module")
+def nacional():
+    return cargar_e_integrar(cargar_config(RAIZ / "config.toml", sede=""))
+
+
+@requiere_datos
+def test_quipu_llave_y_fechas(nacional):
+    qf, q = nacional.quipu_fuentes, nacional.quipu
+    assert q.duplicated(["empresa", "codigo_quipu"]).sum() == 0
+    assert qf["fecha_inicio"].isna().sum() == 0
+    assert q["n_fuentes"].sum() == len(qf)          # agregar fuentes no pierde filas
+
+
+@requiere_datos
+def test_universo_sin_duplicados(nacional):
+    p = nacional.proyectos
+    h = p[p["codigo_hermes"].notna()]
+    assert h["codigo_hermes"].duplicated().sum() == 0
+    solo_q = p[p["origen"] == "Solo Quipu"]
+    assert solo_q.duplicated(["q_empresa", "q_codigo"]).sum() == 0
+
+
+@requiere_datos
+def test_m0_corre(nacional):
+    s = m0_calidad.ejecutar(nacional)
+    k = s["kappa_liquidado"].set_index("sede").loc["TOTAL", "kappa"]
+    assert 0 < k <= 1
+
+
+@requiere_datos
+def test_sede_con_sus_propios_archivos(tmp_path, nacional):
+    """Una sede que sube solo su Quipu y su Hermes debe obtener lo mismo que el nacional filtrado."""
+    sede = "MANIZALES"
+    datos = tmp_path / "data" / "raw"
+    datos.mkdir(parents=True)
+    for f in DATOS.glob(f"*QUIPU_{sede}*.TXT"):
+        shutil.copy(f, datos / f.name)
+    hermes = pd.read_excel(next(DATOS.glob("*Hermes*Proyectos*.xlsx")), dtype=object)
+    hermes[hermes["SEDE"].map(sede_canonica) == sede].to_excel(
+        datos / "Reporte_Hermes_Proyectos_Manizales.xlsx", index=False)
+    (tmp_path / "config.toml").write_text((RAIZ / "config.toml").read_text(encoding="utf-8")
+                                          .replace('hermes_rup = "*RUP*.xlsx"', 'hermes_rup = "no_existe"')
+                                          .replace('alertas = "*alertas*.xlsx"', 'alertas = "no_existe"'),
+                                          encoding="utf-8")
+    local = cargar_e_integrar(cargar_config(tmp_path / "config.toml"))
+    nac = nacional.proyectos[nacional.proyectos["sede_final"] == sede]
+    c_local = local.proyectos["origen"].value_counts().to_dict()
+    c_nac = nac["origen"].value_counts().to_dict()
+    assert c_local == c_nac, (c_local, c_nac)

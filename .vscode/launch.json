@@ -1,0 +1,33 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Análisis nacional",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "extension_unal",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONPATH": "${workspaceFolder}/src" },
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Análisis por sede",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "extension_unal",
+      "args": ["--sede", "${input:sede}"],
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONPATH": "${workspaceFolder}/src" },
+      "console": "integratedTerminal"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "sede",
+      "type": "pickString",
+      "description": "Sede a analizar",
+      "options": ["AMAZONIA", "BOGOTA", "CARIBE", "LA_PAZ", "MANIZALES", "MEDELLIN", "ORINOQUIA", "PALMIRA", "TUMACO"],
+      "default": "MANIZALES"
+    }
+  ]
+}
