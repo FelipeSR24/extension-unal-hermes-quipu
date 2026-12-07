@@ -381,16 +381,21 @@ def _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc) -> str
     no_cumple = ", ".join(ph.loc[ph["cumple_5pct"] == "No", "variable"].str.lower())
     explicacion_modelo = (
         "- Primero se ajustó un modelo de Cox y se verificó su supuesto de riesgos proporcionales\n"
-        "  (el efecto de cada factor es constante en el tiempo) con los residuos de Schoenfeld.\n"
-        + ("  Se cumple, así que se usa el modelo de Cox. HR > 1: se liquida más rápido que la referencia."
-           if cumple_ph else
-           f"  No se cumple para: {no_cumple}. Es decir, el efecto de esos factores cambia a lo largo del tiempo\n"
-           + ("  (esperable en la modalidad: sus plazos son distintos, 60 o 180 días, y las curvas se cruzan).\n"
-              if "modalidad" in no_cumple else "")
-           f"- Por eso se usa un modelo de tiempo de falla acelerado ({tipo}, elegido por menor AIC entre\n"
-           "  Weibull, log-normal y log-logístico), que no necesita ese supuesto.\n"
-           "  TR (razón de tiempo) = cuántas veces tarda el grupo frente a la referencia, con los demás\n"
-           "  factores constantes. TR = 1,40 significa que tarda 40 % más; TR = 0,60, que tarda 40 % menos."))
+        "  (el efecto de cada factor es constante en el tiempo) con los residuos de Schoenfeld.\n")
+    if cumple_ph:
+        explicacion_modelo += ("  Se cumple, así que se usa el modelo de Cox. "
+                               "HR > 1: se liquida más rápido que la referencia.")
+    else:
+        explicacion_modelo += (f"  No se cumple para: {no_cumple}. Es decir, el efecto de esos factores "
+                               "cambia a lo largo del tiempo\n")
+        if "modalidad" in no_cumple:
+            explicacion_modelo += ("  (esperable en la modalidad: sus plazos son distintos, 60 o 180 días, "
+                                   "y las curvas se cruzan).\n")
+        explicacion_modelo += (
+            f"- Por eso se usa un modelo de tiempo de falla acelerado ({tipo}, elegido por menor AIC entre\n"
+            "  Weibull, log-normal y log-logístico), que no necesita ese supuesto.\n"
+            "  TR (razón de tiempo) = cuántas veces tarda el grupo frente a la referencia, con los demás\n"
+            "  factores constantes. TR = 1,40 significa que tarda 40 % más; TR = 0,60, que tarda 40 % menos.")
     return f"""M3 SUPERVIVENCIA - LECTURA DE RESULTADOS
 Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 
