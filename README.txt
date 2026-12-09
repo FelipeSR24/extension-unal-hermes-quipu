@@ -79,6 +79,14 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       CONFIDENCIAL_llave_directores.csv   código de cada director y su nombre. Solo uso interno:
                               no va en informes ni en el documento. Con --sede los códigos se
                               asignan dentro de la sede y no coinciden con los del nivel nacional.
+  M5_alerta/
+      M5_lectura.txt          qué tan bien se anticipa el rezago al iniciar (empezar aquí)
+      M5_alerta.xlsx          datos, selección de variables, desempeño, niveles de riesgo,
+                              importancia, coeficientes, alertas, riesgo de proyectos vigentes
+      M5_riesgo_proyectos_vigentes.csv   todos los proyectos vigentes con su riesgo (director
+                              con código). Con --sede, el modelo se entrena con todos los datos
+                              disponibles y se aplica a la sede (códigos de director nacionales).
+      1_roc.png, 2_calibracion_y_niveles.png, 3_importancia.png
   M6_series/
       M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
       M6_series.xlsx          serie, preparación, identificación, coeficientes, diagnóstico,
@@ -98,6 +106,7 @@ la marca "# %%". Cada celda hace un paso del análisis y muestra sus tablas y fi
     M2_redes.py            red bipartita, centralidad, Louvain con modelo nulo, Jaccard, fragilidad
     M3_supervivencia.py    población, Kaplan-Meier, plazo, log-rank, Cox / AFT
     M4_indicadores.py      indicadores, ajuste logístico, observado/esperado y embudos por nivel
+    M5_alerta.py           variables al inicio, selección temporal, modelos, alertas, riesgo vigente
     M6_series.py           serie, Box-Cox y STL, identificación Box-Jenkins, validación, pronóstico
 
 Requisitos (una vez): extensión "Jupyter" de Microsoft en VS Code (la sugiere al abrir el
@@ -166,6 +175,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
         m2_redes.py           módulo M2
         m3_supervivencia.py   módulo M3
         m4_indicadores.py     módulo M4
+        m5_alerta.py          módulo M5
         m6_series.py          módulo M6
         reporte.py            salida a Excel
         __main__.py           punto de entrada
@@ -183,7 +193,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
     M2 Redes                    Red director-entidad, Louvain, unidades, fragilidad         Listo
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
     M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo
-    M5 Alerta temprana          Logit, LASSO, Random Forest; validez de las alertas         Pendiente
+    M5 Alerta temprana          Logit, LASSO, bosque; validación temporal; alertas          Listo
     M6 Series de tiempo         Proyectos que inician por mes; Box-Jenkins con intervención Listo
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
 

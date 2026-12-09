@@ -196,3 +196,21 @@ def test_prioridad_nombres_entidad():
     assert n.loc["1", "nombre"] == "A" and n.loc["2", "nombre"] == "B (RUP)"
     assert n.loc["3", "nombre"] == "C (corrección)" and n.loc["4", "nombre"] == "NIT 4"
     assert n.loc["4", "fuente"] == "Sin nombre en ningún registro"
+
+
+def test_m5_sin_fuga_y_corre(nacional, tmp_path):
+    import numpy as np
+    from extension_unal import m5_alerta as m5
+    b, datos = m5.paso_datos(nacional)
+    # El historial del director solo usa proyectos con resultado conocido antes del inicio:
+    # sin historial, la tasa es exactamente la media a priori
+    sin = b[b["dir_hist_n"] == 0]
+    assert np.allclose(sin["dir_hist_tasa"], sin["dir_hist_tasa"].iloc[0])
+    # Ninguna variable usada en los conjuntos se calcula con fechas de liquidación
+    usadas = {v for cat, num in m5.CONJUNTOS.values() for v in cat + num}
+    assert not any("liquid" in v for v in usadas)
+    r = m5.ejecutar(nacional, tmp_path)
+    des = r.tablas["desempeno"]
+    assert (des["elegido"] == "Sí").sum() == 1
+    assert des["AUC"].between(0, 1).all()
+    assert r.vigentes["riesgo_rezago_%"].between(0, 100).all()

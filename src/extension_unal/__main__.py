@@ -18,14 +18,14 @@ matplotlib.use("Agg")  # sin ventanas: las figuras se guardan en archivos
 
 import pandas as pd  # noqa: E402
 
-from . import m0_calidad, m1_capacidades, m2_redes, m3_supervivencia, m4_indicadores, m6_series
+from . import m0_calidad, m1_capacidades, m2_redes, m3_supervivencia, m4_indicadores, m5_alerta, m6_series
 from .config import cargar_config  # noqa: E402
 from .integracion import cargar_e_integrar
 from .reporte import escribir_excel, escribir_texto
 
 warnings.filterwarnings("ignore")
 
-MODULOS = ["m0", "m1", "m2", "m3", "m4", "m6"]
+MODULOS = ["m0", "m1", "m2", "m3", "m4", "m5", "m6"]
 
 
 def columnas_integradas(p: pd.DataFrame) -> list[str]:
@@ -100,6 +100,20 @@ def main(argv: list[str] | None = None) -> None:
         escribir_texto(r.lectura, sub / "M4_lectura.txt")
         # Llave código-nombre de directores: confidencial, solo para uso interno
         r.llave_directores.to_csv(sub / "CONFIDENCIAL_llave_directores.csv", index=False, encoding="utf-8-sig")
+        print(f"  -> {sub}")
+
+    if "m5" in args.modulos:
+        print("M5 alerta temprana (tarda alrededor de un minuto)...")
+        sub = carpeta / "M5_alerta"
+        datos_modelo = None
+        if cfg.sede:  # el modelo se entrena con todos los datos disponibles y se aplica a la sede
+            print("  (cargando todos los datos para entrenar el modelo)")
+            datos_modelo = cargar_e_integrar(cargar_config(args.config, sede=""))
+        r = m5_alerta.ejecutar(datos, sub, datos_modelo)
+        escribir_excel(r.tablas, sub / "M5_alerta.xlsx", "M5 Alerta temprana - " + titulo, m5_alerta.DESCRIPCIONES)
+        escribir_texto(r.lectura, sub / "M5_lectura.txt")
+        if r.vigentes is not None:
+            r.vigentes.to_csv(sub / "M5_riesgo_proyectos_vigentes.csv", index=False, encoding="utf-8-sig")
         print(f"  -> {sub}")
 
     if "m6" in args.modulos:
