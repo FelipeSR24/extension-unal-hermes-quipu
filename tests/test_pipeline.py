@@ -93,3 +93,14 @@ def test_m3_corre(nacional, tmp_path):
     assert pob["Liquidados (evento)"] + pob["No liquidados al corte (censurados)"] == \
         pob["Sin fechas inconsistentes (liquidación antes del fin)"]
     assert len(r.figuras) == 4
+
+
+def test_etapa_ciclo_vida():
+    import pandas as pd
+    from extension_unal.lectura import etapa_ciclo_vida
+    fase = pd.Series([1, 1, 1, 2, 2, 2, 3, 3], dtype="Int64")
+    sub = pd.Series(["En curso", "Estudio de mercado finalizado", "Propuesta desistida por el usuario",
+                     "En curso", "Derogado", "Para liquidar", "En curso", "Liquidado"])
+    assert etapa_ciclo_vida(fase, sub).tolist() == [
+        "En formulación", "En formulación", "No vigente",
+        "Establecido", "No vigente", "Establecido", "Establecido", "Establecido"]

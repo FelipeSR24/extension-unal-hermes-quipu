@@ -239,6 +239,26 @@ def _partir_estado(estado: pd.Series) -> pd.DataFrame:
     })
 
 
+FORMULACION_VIGENTE = {"En curso", "Estudio de mercado finalizado",
+                       "Proyecto firmado por la entidad sin aprobación del consejo"}
+
+
+def etapa_ciclo_vida(fase_num: pd.Series, subestado: pd.Series) -> pd.Series:
+    """Etapa del proyecto en su ciclo de vida:
+    - 'Establecido': ejecución (en curso o para liquidar), liquidación en proceso o liquidado.
+      Son los únicos que existen como proyecto real; los análisis se hacen sobre ellos.
+    - 'En formulación': propuesta aún en trámite; no ha empezado ejecución y puede no concretarse.
+    - 'No vigente': salió del ciclo de vida (desistido, no aceptado, no avalado, no autorizado,
+      no aprobado o derogado)."""
+    e = pd.Series(pd.NA, index=fase_num.index, dtype="object")
+    f1 = fase_num == 1
+    e[f1 & subestado.isin(FORMULACION_VIGENTE)] = "En formulación"
+    e[f1 & ~subestado.isin(FORMULACION_VIGENTE)] = "No vigente"
+    e[fase_num.isin([2, 3])] = "Establecido"
+    e[(fase_num == 2) & (subestado == "Derogado")] = "No vigente"
+    return e
+
+
 def _partir_entidad(entidad: pd.Series) -> pd.DataFrame:
     """'N.I.T. 8300279041 - NOMBRE' -> tipo 'NIT', número '8300279041', nombre."""
     s = entidad.astype("string").str.strip()
@@ -270,6 +290,8 @@ def leer_hermes(rutas: list[Path]) -> pd.DataFrame:
     df["sede"] = df["sede_hermes"].map(sede_canonica)
     df["es_prueba"] = df["sede_hermes"].astype("string").str.contains("Prueba", case=False).fillna(False)
     df = pd.concat([df.drop(columns=["estado_hermes"]), _partir_estado(df["estado_hermes"])], axis=1)
+    df["etapa"] = etapa_ciclo_vida(df["fase_num"], df["subestado"])
+    df["establecido"] = df["etapa"].eq("Establecido")
     df = pd.concat([df, _partir_entidad(df["entidad_contratante"])], axis=1)
     for c in ("fecha_corte", "fecha_inicio", "fecha_fin_ejecucion", "fecha_limite_liquidacion",
               "fecha_resolucion_liquidacion", "fecha_creacion", "fecha_liquidacion"):

@@ -15,7 +15,8 @@ FECHA_MIN_QUIPU = pd.Timestamp("2019-01-01")  # el reporte Quipu casi no trae fi
 def estado_hermes_resumido(p: pd.DataFrame) -> pd.Series:
     fase, sub = p["fase_num"], p["subestado"]
     r = pd.Series("Otro", index=p.index, dtype="object")
-    r[fase == 1] = "Formulación"
+    r[p["etapa"] == "En formulación"] = "En formulación"
+    r[(fase == 1) & (p["etapa"] == "No vigente")] = "Desistido o no aprobado"
     r[(fase == 2) & (sub == "En curso")] = "Ejecución"
     r[(fase == 2) & (sub == "Derogado")] = "Derogado"
     r[(fase == 3) & (sub == "En curso")] = "Liquidación en proceso"
@@ -32,13 +33,16 @@ def clasificar_concordancia(eh: pd.Series, eq: pd.Series) -> pd.Series:
     c[(abierto & (eq == "ACTIVO")) | ((eh == "Liquidado") & (eq == "LIQUIDADO"))] = "Concordante"
     c[(eh == "Liquidado") & (eq == "ACTIVO")] = "Pendiente Quipu"
     c[abierto & (eq == "LIQUIDADO")] = "Pendiente Hermes"
-    c[(eh == "Formulación")] = "Formulación con código Quipu"
+    c[eh == "En formulación"] = "En formulación con código Quipu"
+    c[eh.isin(["Desistido o no aprobado", "Derogado"]) & (eq == "ACTIVO")] = "No vigente en Hermes, ACTIVO en Quipu"
+    c[eh.isin(["Desistido o no aprobado", "Derogado"]) & (eq != "ACTIVO")] = "No vigente en Hermes"
     c[eq == "X"] = "Quipu en estado X"
     return c
 
 
 def preparar(d: DatosIntegrados) -> pd.DataFrame:
     p = d.proyectos.copy()
+    p["establecido"] = p["etapa"].eq("Establecido")
     p["estado_h"] = estado_hermes_resumido(p)
     ambos = p["origen"] == "Hermes y Quipu"
     p["concordancia"] = np.where(ambos, clasificar_concordancia(p["estado_h"], p["q_estado"]), np.nan)
@@ -83,7 +87,9 @@ def cobertura(p: pd.DataFrame, confianza: float) -> dict[str, pd.DataFrame]:
     q["en_hermes"] = q["origen"] == "Hermes y Quipu"
     cob_q = tabla_proporciones(q, "sede_final", "en_hermes", confianza)
 
-    h = p[p["codigo_hermes"].notna() & p["codigo_quipu_valido"].fillna(False).astype(bool)].copy()
+    # Solo proyectos establecidos (ejecución, liquidación o liquidado): los que están en formulación
+    # o ya no están vigentes no tienen por qué existir en Quipu.
+    h = p[p["establecido"] & p["codigo_quipu_valido"].fillna(False).astype(bool)].copy()
     h["en_quipu"] = h["origen"] == "Hermes y Quipu"
     cob_h = tabla_proporciones(h, "sede_final", "en_quipu", confianza)
 
@@ -119,7 +125,7 @@ def concordancia(p: pd.DataFrame, confianza: float) -> dict[str, pd.DataFrame]:
 
 
 def discrepancias(p: pd.DataFrame, confianza: float) -> dict[str, pd.DataFrame]:
-    a = p[p["origen"] == "Hermes y Quipu"].copy()
+    a = p[(p["origen"] == "Hermes y Quipu") & p["establecido"]].copy()
     indicadores = {
         "inconsistencia_estado": "Estado inconsistente (pendiente en Hermes o en Quipu)",
         "fecha_inicio_distinta": "Fecha de inicio distinta",
@@ -154,6 +160,8 @@ def problemas_registro(d: DatosIntegrados, p: pd.DataFrame) -> pd.DataFrame:
         ("Hermes", "Porcentaje de cumplimiento fuera de [0, 1]",
          int((~h["pct_cumplimiento"].between(0, 1) & h["pct_cumplimiento"].notna()).sum())),
         ("Hermes", "Facultad vacía (se completa con la UAB)", int(h["facultad_vacia"].sum())),
+        ("Cruce", "No vigente en Hermes (derogado o desistido) y ACTIVO en Quipu",
+         int((p["concordancia"] == "No vigente en Hermes, ACTIVO en Quipu").sum())),
         ("Quipu", "Proyectos en estado X", int((q["estado"] == "X").sum())),
         ("Quipu", "Proyectos ACTIVOS con fecha fin vencida", int(activo_vencido.sum())),
         ("Quipu", "Fecha fin anterior a la de inicio", int((q["fecha_fin"] < q["fecha_inicio"]).sum())),
@@ -267,10 +275,13 @@ def _indicadores(d: DatosIntegrados, p: pd.DataFrame, cob: dict, conc: dict | No
     fh = cob["cobertura_hermes"].set_index("sede_final").loc["TOTAL"]
     filas = [
         ("Proyectos en Hermes (sin pruebas)", f"{len(d.hermes):,}"),
+        ("  ... establecidos (ejecución, liquidación o liquidado)", f"{int(d.hermes['establecido'].sum()):,}"),
+        ("  ... en formulación", f"{int((d.hermes['etapa'] == 'En formulación').sum()):,}"),
+        ("  ... no vigentes (desistidos, no aprobados o derogados)", f"{int((d.hermes['etapa'] == 'No vigente').sum()):,}"),
         ("Proyectos en Quipu (empresa + código)", f"{len(d.quipu):,}"),
         ("Proyectos en ambos sistemas", f"{int((p['origen'] == 'Hermes y Quipu').sum()):,}"),
         ("Quipu de extensión con pareja en Hermes", _pct(fq["proporcion"], fq["ic_inf"], fq["ic_sup"])),
-        ("Hermes con código Quipu encontrados en Quipu", _pct(fh["proporcion"], fh["ic_inf"], fh["ic_sup"])),
+        ("Hermes establecidos con código Quipu encontrados en Quipu", _pct(fh["proporcion"], fh["ic_inf"], fh["ic_sup"])),
     ]
     if conc is not None:
         k = conc["kappa_liquidado"].set_index("sede").loc["TOTAL"]
@@ -293,15 +304,21 @@ Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 1. QUÉ SE HIZO
 Se unieron los reportes de Hermes (seguimiento técnico) y Quipu (financiero) con la llave
 empresa + código Quipu, y se midió qué tan completos y coherentes son entre sí.
+- Etapa del proyecto en Hermes: de {v['Proyectos en Hermes (sin pruebas)']} proyectos, {v['  ... establecidos (ejecución, liquidación o liquidado)']} están establecidos
+  (ejecución, liquidación o liquidado), {v['  ... en formulación']} están en formulación y {v['  ... no vigentes (desistidos, no aprobados o derogados)']} ya no están vigentes
+  (desistidos, no aprobados o derogados). Las cifras de cobertura, concordancia y discrepancias
+  se calculan solo con los establecidos: los otros no han existido como proyecto en ejecución.
 
 2. COBERTURA DEL CRUCE (hoja cobertura)
 - Proyectos de extensión de Quipu que tienen su pareja en Hermes: {v['Quipu de extensión con pareja en Hermes']}.
-- Proyectos de Hermes con código Quipu que aparecen en Quipu: {v['Hermes con código Quipu encontrados en Quipu']}.
+- Proyectos establecidos de Hermes con código Quipu que aparecen en Quipu: {v['Hermes establecidos con código Quipu encontrados en Quipu']}.
 - Entre paréntesis va el intervalo de confianza del 95 % (método de Wilson).
 - Casi todos los proyectos de Hermes que no aparecen en Quipu terminaron antes de 2019: el reporte
   Quipu no los incluye. No son errores de registro.
 """
     if conc is not None:
+        n_nv = int(conc["concordancia_por_sede"].set_index("sede_final").get(
+            "No vigente en Hermes, ACTIVO en Quipu", pd.Series(dtype=float)).get("TOTAL", 0))
         txt += f"""
 3. CONCORDANCIA DE ESTADOS (hojas estados_cruzados y concordancia)
 - Regla: un proyecto liquidado en Hermes debe estar LIQUIDADO en Quipu; uno en ejecución o en
@@ -310,6 +327,9 @@ empresa + código Quipu, y se midió qué tan completos y coherentes son entre s
   (0 = azar, 1 = perfecto; más de 0,6 se considera bueno y más de 0,8 muy bueno).
 - Inconsistentes: {v['Proyectos con estado inconsistente (IC 95 %)']}.
   "Pendiente Hermes": liquidado en Quipu pero abierto en Hermes. "Pendiente Quipu": lo contrario.
+- La hoja estados_cruzados muestra todas las etapas solo como descripción. Aparte, hay
+  {n_nv} proyectos no vigentes en Hermes (derogados o desistidos) que siguen ACTIVOS en Quipu:
+  conviene cerrarlos en Quipu (hoja problemas_registro).
 """
     if disc is not None:
         txt += """
@@ -333,9 +353,9 @@ empresa + código Quipu, y se midió qué tan completos y coherentes son entre s
 DESCRIPCIONES = {
     "indicadores_clave": "Resumen de una página con las cifras principales.",
     "cobertura": "Por sede: proyectos de cada sistema que encuentran su pareja en el otro (IC 95 %), y motivos de los no cruzados.",
-    "estados_cruzados": "Estado en Hermes (filas) frente a estado en Quipu (columnas), proyectos cruzados.",
+    "estados_cruzados": "Estado en Hermes (filas) frente a estado en Quipu (columnas), proyectos cruzados de todas las etapas (descriptivo).",
     "concordancia": "Por sede: clasificación de la concordancia de estados y kappa de Cohen (IC 95 %).",
-    "discrepancias": "Por sede: porcentaje de discrepancias (IC 95 %) y prueba chi-cuadrado de asociación con la sede.",
+    "discrepancias": "Por sede, proyectos establecidos: porcentaje de discrepancias (IC 95 %) y prueba chi-cuadrado de asociación con la sede.",
     "problemas_registro": "Conteo de problemas de registro detectados en Hermes y en Quipu.",
     "muestra_auditoria": "Plan de muestreo por sede y lista de proyectos seleccionados al azar para revisar.",
 }

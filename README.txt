@@ -80,6 +80,12 @@ Pruebas: pytest (usan los archivos de data/raw).
   vuelve a sumar el saldo de la vigencia anterior.
 - Las alertas de Hermes tienen problemas de configuración: se usan como dato auxiliar.
 - Se excluyen los registros de "Sede Pruebas".
+- Etapa del ciclo de vida (columna "etapa" en datos_integrados.csv):
+    Establecido     ejecución (en curso o para liquidar), liquidación en proceso o liquidado.
+    En formulación  formulación en curso o estudio de mercado finalizado: aún no empieza.
+    No vigente      desistido, no aceptado, no avalado, no autorizado, no aprobado o derogado.
+  Los análisis (cobertura, concordancia, discrepancias, supervivencia y series) usan solo los
+  establecidos. Las otras etapas solo se describen.
 - Con --sede, el filtro se aplica después de integrar, con la sede de Hermes (o la de Quipu si el
   proyecto no está en Hermes). Una sede que sube solo sus archivos obtiene el mismo resultado.
 
