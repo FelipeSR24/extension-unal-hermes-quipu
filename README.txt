@@ -233,6 +233,13 @@ b) "Could not install packages due to an OSError ... Windows Long Path support".
      Después cerrar y abrir VS Code y repetir pip install.
    - O ubicar el proyecto en una ruta corta, por ejemplo C:\Proyectos\extension-unal-hermes-quipu.
 
-c) Versión de pandas.
+c) La terminal no muestra (.venv) o sale "la ejecución de scripts está deshabilitada en este sistema".
+   PowerShell bloquea por defecto el script que activa el entorno. Una sola vez, en la terminal:
+       Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+   (responda S si lo pregunta). Luego: .venv\Scripts\activate. Si la carpeta .venv no existe,
+   créela antes con: python -m venv .venv. Con el intérprete de .venv elegido en VS Code
+   (Ctrl+Shift+P > Python: Select Interpreter), cada terminal nueva se abre ya activada.
+
+d) Versión de pandas.
    La librería lifelines (análisis de supervivencia) exige pandas menor que 3.0, por eso pip
    instala pandas 2.x. El código funciona con pandas 2.x y 3.x.
