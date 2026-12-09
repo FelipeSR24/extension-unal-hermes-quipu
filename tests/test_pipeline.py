@@ -129,3 +129,18 @@ def test_m4_corre(nacional, tmp_path):
     assert set(r.tablas["directores"]["actor"]) <= set(r.llave_directores["codigo"])
     # Las tablas solo muestran actores clasificables
     assert (r.tablas["directores"]["proyectos"] >= m4.N_MIN).all()
+
+
+def test_m1_corre(nacional, tmp_path):
+    import numpy as np
+    from extension_unal import m1_capacidades as m1
+    r = m1.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 3
+    port = r.tablas["portafolio"]
+    assert abs(port["%_proyectos"].sum() - 100) < 0.5 and abs(port["%_valor"].sum() - 100) < 0.5
+    # Gini: 0 con valores iguales; cercano a 1 cuando uno solo concentra todo
+    assert m1.gini(np.ones(10)) == 0
+    assert m1.gini(np.r_[np.zeros(99), 1.0]) > 0.98
+    # Análisis de correspondencias: la inercia total es chi2 / n
+    t, prueba, _, ca = m1.paso_especializacion(m1.paso_bases(nacional)[1])
+    assert abs(ca["inercia"].sum() - prueba["chi2"] / t.values.sum()) < 1e-6

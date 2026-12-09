@@ -57,6 +57,11 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       M0_lectura.txt          explicación de los resultados en lenguaje sencillo (empezar aquí)
       M0_calidad.xlsx         7 hojas: indicadores clave, cobertura, estados cruzados,
                               concordancia, discrepancias, problemas de registro, muestra de auditoría
+  M1_capacidades/
+      M1_lectura.txt          qué se vende, a quién, por cuánto y quién lo hace (empezar aquí)
+      M1_capacidades.xlsx     portafolio, clientes, concentración, entidades principales,
+                              especialización, correspondencias, directores principales
+      1_portafolio.png, 2_lorenz.png, 3_correspondencias.png
   M3_supervivencia/
       M3_lectura.txt          explicación del análisis de tiempo hasta la liquidación (empezar aquí)
       M3_supervivencia.xlsx   población, curvas, plazo, log-rank, supuestos y modelo
@@ -83,6 +88,7 @@ la marca "# %%". Cada celda hace un paso del análisis y muestra sus tablas y fi
 
     00_integracion.py      lectura de archivos, etapa del ciclo de vida e integración
     M0_calidad.py          cobertura, concordancia, discrepancias, problemas y muestra de auditoría
+    M1_capacidades.py      portafolio, clientes, Gini y HHI, chi-cuadrado y correspondencias
     M3_supervivencia.py    población, Kaplan-Meier, plazo, log-rank, Cox / AFT
     M4_indicadores.py      indicadores, ajuste logístico, observado/esperado y embudos por nivel
     M6_series.py           serie, Box-Cox y STL, identificación Box-Jenkins, validación, pronóstico
@@ -137,6 +143,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
         integracion.py        cruce y universo integrado
         estadistica.py        Wilson, kappa, chi-cuadrado, Neyman, embudo observado/esperado
         m0_calidad.py         módulo M0
+        m1_capacidades.py     módulo M1
         m3_supervivencia.py   módulo M3
         m4_indicadores.py     módulo M4
         m6_series.py          módulo M6
@@ -152,7 +159,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
 6. HOJA DE RUTA
 ---------------
     M0 Integración y calidad    Cruce, concordancia, discrepancias, muestra de auditoría    Listo
-    M1 Capacidades              Qué se contrata, con quién y por cuánto                     Pendiente
+    M1 Capacidades              Portafolio, clientes, concentración, correspondencias       Listo
     M2 Redes                    Grafos director-entidad y facultad-entidad                  Pendiente
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
     M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo

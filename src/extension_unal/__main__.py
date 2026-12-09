@@ -18,14 +18,14 @@ matplotlib.use("Agg")  # sin ventanas: las figuras se guardan en archivos
 
 import pandas as pd  # noqa: E402
 
-from . import m0_calidad, m3_supervivencia, m4_indicadores, m6_series
+from . import m0_calidad, m1_capacidades, m3_supervivencia, m4_indicadores, m6_series
 from .config import cargar_config  # noqa: E402
 from .integracion import cargar_e_integrar
 from .reporte import escribir_excel, escribir_texto
 
 warnings.filterwarnings("ignore")
 
-MODULOS = ["m0", "m3", "m4", "m6"]
+MODULOS = ["m0", "m1", "m3", "m4", "m6"]
 
 
 def columnas_integradas(p: pd.DataFrame) -> list[str]:
@@ -63,6 +63,15 @@ def main(argv: list[str] | None = None) -> None:
         escribir_excel(tablas, sub / "M0_calidad.xlsx", "M0 Integración y calidad - " + titulo,
                        m0_calidad.DESCRIPCIONES)
         escribir_texto(texto, sub / "M0_lectura.txt")
+        print(f"  -> {sub}")
+
+    if "m1" in args.modulos:
+        print("M1 capacidades...")
+        sub = carpeta / "M1_capacidades"
+        r = m1_capacidades.ejecutar(datos, sub)
+        escribir_excel(r.tablas, sub / "M1_capacidades.xlsx", "M1 Capacidades - " + titulo,
+                       m1_capacidades.DESCRIPCIONES)
+        escribir_texto(r.lectura, sub / "M1_lectura.txt")
         print(f"  -> {sub}")
 
     if "m3" in args.modulos:
