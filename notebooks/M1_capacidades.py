@@ -65,7 +65,8 @@ display(top_dir)
 # %% Paso 6. Especialización: chi-cuadrado y análisis de correspondencias
 # Para qué: probar si el tipo de servicio (segmento UNSPSC) depende de la facultad, ver qué
 # combinaciones están por encima de lo esperado y resumir la tabla en un mapa de dos dimensiones.
-t, prueba, espec, ca = m1.paso_especializacion(r)
+minimo = m1.MIN_FILA_CA_SEDE if d.sede else m1.MIN_FILA_CA  # unidades que definen los ejes
+t, prueba, espec, ca = m1.paso_especializacion(r, minimo)
 display(t)
 if ca is not None:
     print({k: round(v, 4) if isinstance(v, float) else v for k, v in prueba.items()})

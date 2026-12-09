@@ -165,3 +165,34 @@ def test_m2_corre(nacional, tmp_path):
     # La red es bipartita: ninguna arista une dos directores o dos entidades
     h, e, G = m2.paso_red(nacional)
     assert all(a[0] != b[0] for a, b in G.edges())
+
+
+def test_documento_entidad_en_formatos_raros():
+    import pandas as pd
+    from extension_unal.lectura import _partir_entidad
+    t = _partir_entidad(pd.Series([
+        "N.I.T. 891.480.035-9 - Universidad Tecnológica de Pereira - UTP",
+        "N.I.T. 8600|29924-7 - Universidad Cooperativa de Colombia",
+        "N.I.T. CTM140822BS2 - CARBON TRUST MEXICO",
+        "C.E. 0 - SIN DOCUMENTO; N.I.T. 860014047 - ASOCIACION DE AVIADORES CIVILES",
+        "N.I.T. 899999061 - UNIDAD DE CATASTRO\nDISTRITAL",
+        "N.I.T. 890801167 -"]))
+    assert t["entidad_documento"].tolist() == ["891480035", "860029924", "CTM140822BS2", "860014047",
+                                               "899999061", "890801167"]
+    assert t["entidad_nombre"].iloc[0] == "Universidad Tecnológica de Pereira - UTP"
+    assert t["entidad_nombre"].iloc[4] == "UNIDAD DE CATASTRO DISTRITAL"
+    assert pd.isna(t["entidad_nombre"].iloc[5])
+
+
+def test_prioridad_nombres_entidad():
+    import pandas as pd
+    from extension_unal.lectura import nombres_entidad
+    h = pd.DataFrame({"entidad_documento": ["1", "1", "2", "3", "4"],
+                      "entidad_nombre": ["A", None, None, None, None],
+                      "codigo_hermes": [10, 11, 20, 30, 40]})
+    rup = pd.DataFrame({"codigo_hermes": [20], "entidad_contratante": ["B (RUP)"]})
+    corr = pd.DataFrame({"nit": ["3"], "nombre": ["C (corrección)"]})
+    n = nombres_entidad(h, rup, corr)
+    assert n.loc["1", "nombre"] == "A" and n.loc["2", "nombre"] == "B (RUP)"
+    assert n.loc["3", "nombre"] == "C (corrección)" and n.loc["4", "nombre"] == "NIT 4"
+    assert n.loc["4", "fuente"] == "Sin nombre en ningún registro"

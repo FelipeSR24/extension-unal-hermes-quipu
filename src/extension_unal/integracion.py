@@ -36,6 +36,7 @@ class DatosIntegrados:
     rup: pd.DataFrame | None
     alertas: pd.DataFrame | None
     notas: list[str]
+    entidades: pd.DataFrame | None = None  # nombre de cada entidad por NIT y de dónde salió
 
 
 # ----------------------------------------------------------------------------
@@ -150,6 +151,15 @@ def cargar_e_integrar(cfg: Config) -> DatosIntegrados:
     if rup is not None:
         proy = proy.merge(resumen_rup(rup), on="codigo_hermes", how="left")
 
+    # Nombre de cada entidad por NIT, con todos los registros (antes de filtrar por sede)
+    correcciones = lectura.leer_correcciones_entidades(cfg.buscar("correcciones_entidades"))
+    entidades = lectura.nombres_entidad(h, rup, correcciones)
+    sin_nombre = int((entidades["fuente"] == "Sin nombre en ningún registro").sum())
+    if len(correcciones):
+        notas.append(f"Correcciones de entidades del usuario: {len(correcciones)} NIT.")
+    if sin_nombre:
+        notas.append(f"{sin_nombre} NIT de entidad sin nombre en ningún registro (ver M0, hoja entidades_sin_nombre).")
+
     if cfg.sede:
         proy = proy[proy["sede_final"] == cfg.sede].copy()
         h = h[h["sede"] == cfg.sede].copy()
@@ -163,4 +173,4 @@ def cargar_e_integrar(cfg: Config) -> DatosIntegrados:
     print(f"  Universo: {len(proy)} proyectos "
           f"({proy['origen'].value_counts().to_dict()})")
     return DatosIntegrados(cfg.sede, corte, h, qf, q, enl, proy.reset_index(drop=True),
-                           rup, alertas, notas)
+                           rup, alertas, notas, entidades)

@@ -161,6 +161,10 @@ def problemas_registro(d: DatosIntegrados, p: pd.DataFrame) -> pd.DataFrame:
         ("Hermes", "Porcentaje de cumplimiento fuera de [0, 1]",
          int((~h["pct_cumplimiento"].between(0, 1) & h["pct_cumplimiento"].notna()).sum())),
         ("Hermes", "Facultad vacía (se completa con la UAB)", int(h["facultad_vacia"].sum())),
+        ("Hermes", "Entidad escrita pero sin documento reconocible",
+         int((h["entidad_contratante"].notna() & h["entidad_documento"].isna()).sum())),
+        ("Hermes", "NIT de entidad sin nombre en ningún registro",
+         int((d.entidades["fuente"] == "Sin nombre en ningún registro").sum()) if d.entidades is not None else 0),
         ("Cruce", "No vigente en Hermes (fuera del ciclo de vida) y ACTIVO en Quipu",
          int((p["concordancia"] == "No vigente en Hermes, ACTIVO en Quipu").sum())),
         ("Quipu", "Proyectos en estado X", int((q["estado"] == "X").sum())),
@@ -179,6 +183,22 @@ def problemas_registro(d: DatosIntegrados, p: pd.DataFrame) -> pd.DataFrame:
                   ("Quipu", "  ... cuyo código Hermes apunta a otro código Quipu",
                    int((x["codigo_hermes"].notna() & (x["codigo_quipu_h"] != x["codigo_quipu"])).sum()))]
     return pd.DataFrame(filas, columns=["sistema", "problema", "casos"])
+
+
+def entidades_sin_nombre(d: DatosIntegrados) -> pd.DataFrame:
+    """NIT sin nombre en ningún registro, con el nombre de un proyecto y una sugerencia automática
+    para que el usuario confirme el nombre en el archivo de correcciones."""
+    from .lectura import sugerir_nombre
+    if d.entidades is None:
+        return pd.DataFrame()
+    nits = d.entidades.index[d.entidades["fuente"] == "Sin nombre en ningún registro"]
+    h = d.hermes[d.hermes["entidad_documento"].isin(nits)]
+    if h.empty:
+        return pd.DataFrame()
+    g = h.groupby("entidad_documento").agg(proyectos=("codigo_hermes", "size"), sede=("sede", "first"),
+                                           nombre_proyecto=("nombre_proyecto", "first"))
+    g["sugerencia_a_confirmar"] = g["nombre_proyecto"].map(sugerir_nombre)
+    return g.reset_index().rename(columns={"entidad_documento": "nit"})
 
 
 def muestra_auditoria(p: pd.DataFrame, margen: float, confianza: float, semilla: int) -> dict[str, pd.DataFrame]:
@@ -358,6 +378,8 @@ DESCRIPCIONES = {
     "concordancia": "Por sede: clasificación de la concordancia de estados y kappa de Cohen (IC 95 %).",
     "discrepancias": "Por sede, proyectos establecidos: porcentaje de discrepancias (IC 95 %) y prueba chi-cuadrado de asociación con la sede.",
     "problemas_registro": "Conteo de problemas de registro detectados en Hermes y en Quipu.",
+    "entidades_sin_nombre": ("NIT sin nombre en ningún registro, con una sugerencia tomada del nombre del proyecto. "
+                             "Confirme y copie nit,nombre en data/raw/correcciones_entidades.csv."),
     "muestra_auditoria": "Plan de muestreo por sede y lista de proyectos seleccionados al azar para revisar.",
 }
 
@@ -379,6 +401,9 @@ def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
         tablas["concordancia"] = tabla_concordancia(conc)
         tablas["discrepancias"] = tabla_discrepancias(disc)
     tablas["problemas_registro"] = problemas_registro(d, p)
+    sin_nombre = entidades_sin_nombre(d)
+    if len(sin_nombre):
+        tablas["entidades_sin_nombre"] = sin_nombre
     if aud:
         pl = plan[["sede", "N_proyectos", "p_observada", "n_muestra"]].copy()
         pl["p_observada"] = pl["p_observada"].round(3)

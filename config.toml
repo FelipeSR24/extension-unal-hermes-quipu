@@ -13,6 +13,9 @@ quipu = "*QUIPU_*.TXT"
 hermes_proyectos = "*Hermes*Proyectos*.xlsx"
 hermes_rup = "*RUP*.xlsx"
 alertas = "*alertas*.xlsx"
+# Opcional: CSV con columnas nit,nombre para entidades que no tienen nombre en ningún registro.
+# M0 lista esos NIT con una sugerencia (hoja entidades_sin_nombre) para llenarlo.
+correcciones_entidades = "*correcciones_entidades*.csv"
 
 [analisis]
 # Sede a analizar. Vacío = toda la universidad.

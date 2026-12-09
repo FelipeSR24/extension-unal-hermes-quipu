@@ -31,13 +31,13 @@ from scipy import stats
 
 from .estadistica import chi_cuadrado
 from .integracion import DatosIntegrados
-from .lectura import nombres_entidad
 from .m4_indicadores import codificar_directores
 
 INICIO = pd.Timestamp("2018-01-01")
 SMMLV = {2013: 589500, 2014: 616000, 2015: 644650, 2016: 689455, 2017: 737717, 2018: 781242, 2019: 828116,
          2020: 877803, 2021: 908526, 2022: 1000000, 2023: 1160000, 2024: 1300000, 2025: 1423500, 2026: 1750905}
-MIN_FILA_CA = 30         # contratos mínimos para que una facultad entre al análisis de correspondencias
+MIN_FILA_CA = 30         # contratos mínimos para que una unidad defina los ejes (nacional)
+MIN_FILA_CA_SEDE = 10    # lo mismo con una sola sede; las demás unidades entran como suplementarias
 SEGMENTOS_CA = 8         # segmentos UNSPSC más frecuentes; el resto se agrupa
 SEMILLA = 2026
 
@@ -126,7 +126,7 @@ def paso_bases(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
     h["tipo_entidad"] = tipo_entidad(h["orden_entidad"], h["tipologia_ecp"])
     llave = codificar_directores(d)
     h["director"] = h["documento_director"].map(llave.set_index("documento_director")["codigo"])
-    h["entidad"] = h["entidad_documento"].map(nombres_entidad(d.proyectos))
+    h["entidad"] = h["entidad_documento"].map(d.entidades["nombre"])
 
     r = d.rup.copy() if d.rup is not None else pd.DataFrame()
     if len(r):
@@ -232,11 +232,15 @@ def paso_directores(h: pd.DataFrame, top: int = 20) -> tuple[pd.DataFrame, dict]
 # Paso 4. Especialización: chi-cuadrado y análisis de correspondencias
 # ----------------------------------------------------------------------------
 
-def tabla_contingencia(r: pd.DataFrame) -> pd.DataFrame:
+def tabla_contingencia(r: pd.DataFrame, minimo: int = MIN_FILA_CA) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Tabla unidad x segmento. Devuelve (activas, suplementarias): las unidades con menos de
+    `minimo` contratos no definen los ejes del análisis de correspondencias (sus perfiles serían
+    inestables), pero se proyectan en el mapa como puntos suplementarios para que ninguna falte."""
     top = r["segmento"].value_counts().head(SEGMENTOS_CA).index
     seg = r["segmento"].where(r["segmento"].isin(top), "Otros segmentos")
     t = pd.crosstab(r["unidad"], seg)
-    return t[t.sum(axis=1) >= MIN_FILA_CA]
+    grande = t.sum(axis=1) >= minimo
+    return t[grande], t[~grande]
 
 
 def residuos_ajustados(t: pd.DataFrame) -> pd.DataFrame:
@@ -248,9 +252,11 @@ def residuos_ajustados(t: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame((t.values - e) / np.sqrt(e * (1 - fr) * (1 - fc)), index=t.index, columns=t.columns)
 
 
-def correspondencias(t: pd.DataFrame) -> dict:
+def correspondencias(t: pd.DataFrame, suplementarias: pd.DataFrame | None = None) -> dict:
     """Análisis de correspondencias simple por descomposición en valores singulares de la matriz de
-    residuos estandarizados. Coordenadas principales de filas y columnas."""
+    residuos estandarizados. Coordenadas principales de filas y columnas. Las filas suplementarias
+    se ubican con la fórmula de transición (perfil de la fila por las coordenadas estándar de las
+    columnas): aparecen en el mapa sin cambiar los ejes."""
     n = t.values.sum()
     p = t.values / n
     r, c = p.sum(axis=1), p.sum(axis=0)
@@ -259,14 +265,21 @@ def correspondencias(t: pd.DataFrame) -> dict:
     filas = (u * sv) / np.sqrt(r)[:, None]
     cols = (vt.T * sv) / np.sqrt(c)[:, None]
     inercia = sv ** 2
-    return {"inercia": inercia, "pct": inercia / inercia.sum() * 100,
-            "filas": pd.DataFrame(filas[:, :2], index=t.index, columns=["dim1", "dim2"]),
-            "columnas": pd.DataFrame(cols[:, :2], index=t.columns, columns=["dim1", "dim2"]),
-            "masa_filas": pd.Series(r, index=t.index)}
+    out = {"inercia": inercia, "pct": inercia / inercia.sum() * 100,
+           "filas": pd.DataFrame(filas[:, :2], index=t.index, columns=["dim1", "dim2"]),
+           "columnas": pd.DataFrame(cols[:, :2], index=t.columns, columns=["dim1", "dim2"]),
+           "masa_filas": pd.Series(r, index=t.index), "suplementarias": None}
+    if suplementarias is not None and len(suplementarias):
+        sup = suplementarias[suplementarias.sum(axis=1) > 0]
+        estandar = vt.T[:, :2] / np.sqrt(c)[:, None]
+        perfil = sup.values / sup.values.sum(axis=1, keepdims=True)
+        out["suplementarias"] = pd.DataFrame(perfil @ estandar, index=sup.index, columns=["dim1", "dim2"])
+        out["contratos_suplementarias"] = sup.sum(axis=1)
+    return out
 
 
-def paso_especializacion(r: pd.DataFrame):
-    t = tabla_contingencia(r)
+def paso_especializacion(r: pd.DataFrame, minimo: int = MIN_FILA_CA):
+    t, sup = tabla_contingencia(r, minimo)
     if t.shape[0] < 3 or t.shape[1] < 3:
         return t, None, None, None
     largo = t.stack().rename("contratos").reset_index().rename(columns={"level_1": "segmento"})
@@ -279,7 +292,7 @@ def paso_especializacion(r: pd.DataFrame):
     tab["%_de_la_unidad"] = (tab["contratos"] / tab["unidad"].map(t.sum(axis=1)) * 100).round(1)
     tab = tab[(tab["residuo_ajustado"] > 1.96) & (tab["segmento"] != "Otros segmentos")]
     tab = tab.sort_values(["unidad", "residuo_ajustado"], ascending=[True, False]).round({"residuo_ajustado": 1})
-    ca = correspondencias(t)
+    ca = correspondencias(t, sup)
     return t, prueba, tab, ca
 
 
@@ -289,6 +302,9 @@ def tabla_correspondencias(ca: dict) -> pd.DataFrame:
                             "dim1": ca["inercia"].round(4), "dim2": ca["pct"].round(1)})
     inercia = inercia.rename(columns={"dim1": "inercia", "dim2": "%_explicado"})
     f = ca["filas"].round(3).reset_index().rename(columns={"unidad": "elemento"}).assign(tipo="facultad")
+    if ca["suplementarias"] is not None:
+        f = pd.concat([f, ca["suplementarias"].round(3).reset_index().rename(columns={"unidad": "elemento"})
+                       .assign(tipo="facultad (suplementaria: pocos contratos)")], ignore_index=True)
     c = ca["columnas"].round(3).reset_index().rename(columns={"segmento": "elemento"}).assign(tipo="segmento UNSPSC")
     return inercia, pd.concat([f, c], ignore_index=True)[["tipo", "elemento", "dim1", "dim2"]]
 
@@ -364,20 +380,28 @@ def fig_correspondencias(ca: dict):
     fig, ax = plt.subplots(figsize=(9, 6.2))
     tam = 20 + 900 * ca["masa_filas"] / ca["masa_filas"].max()
     ax.scatter(f["dim1"], f["dim2"], s=tam, color="#1f4e79", alpha=0.35, edgecolor="#1f4e79")
+    sup = ca["suplementarias"]
+    if sup is not None:
+        ax.scatter(sup["dim1"], sup["dim2"], s=35, facecolor="white", edgecolor="#7f7f7f", ls="--", lw=1)
     ax.scatter(c["dim1"], c["dim2"], marker="^", s=60, color="#c00000")
     ax.axhline(0, color="grey", lw=0.6); ax.axvline(0, color="grey", lw=0.6)
-    xs = np.r_[f["dim1"], c["dim1"]]
-    ys = np.r_[f["dim2"], c["dim2"]]
+    xs = np.r_[f["dim1"], c["dim1"], sup["dim1"] if sup is not None else []]
+    ys = np.r_[f["dim2"], c["dim2"], sup["dim2"] if sup is not None else []]
     ax.set_xlim(xs.min() - 0.1, xs.max() + 0.45)
     ax.set_ylim(ys.min() - 0.15, ys.max() + 0.15)
     _separar_etiquetas(ax, c[["dim1", "dim2"]].values, [_corto(n) for n in c.index],
                        fontsize=7.5, color="#c00000", weight="bold")
     _separar_etiquetas(ax, f[["dim1", "dim2"]].values, [_corto(n, 44) for n in f.index],
                        fontsize=6.5, color="#1f4e79")
+    if sup is not None:
+        _separar_etiquetas(ax, sup[["dim1", "dim2"]].values,
+                           [f"{_corto(n, 40)} ({int(k)})" for n, k in ca["contratos_suplementarias"].items()],
+                           fontsize=6, color="#7f7f7f", style="italic")
     ax.set_xlabel(f"Dimensión 1 ({ca['pct'][0]:.1f} % de la inercia)")
     ax.set_ylabel(f"Dimensión 2 ({ca['pct'][1]:.1f} % de la inercia)")
     ax.set_title("Análisis de correspondencias: facultades (círculos, tamaño = contratos) y segmentos UNSPSC (triángulos)\n"
-                 "Una facultad cerca de un segmento lo contrata más de lo que indicaría su tamaño", fontsize=9)
+                 "Una facultad cerca de un segmento lo contrata más de lo que indicaría su tamaño. "
+                 "Blancos = suplementarias (pocos contratos)", fontsize=9)
     ax.grid(alpha=0.25)
     fig.tight_layout()
     return fig
@@ -394,7 +418,8 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     conc, ent, dire = paso_concentracion(h)
     top_ent, info_ent = paso_entidades(h)
     top_dir, info_dir = paso_directores(h)
-    t, prueba, espec, ca = paso_especializacion(r) if len(r) else (None, None, None, None)
+    minimo = MIN_FILA_CA_SEDE if d.sede else MIN_FILA_CA
+    t, prueba, espec, ca = paso_especializacion(r, minimo) if len(r) else (None, None, None, None)
 
     carpeta.mkdir(parents=True, exist_ok=True)
     figuras = []
@@ -413,11 +438,11 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
         tablas["especializacion"] = (prueba_t, espec)
         tablas["correspondencias"] = tabla_correspondencias(ca)
     tablas["directores_principales"] = top_dir
-    lectura = _lectura(d, h, r, port, cli, conc, top_ent, info_ent, info_dir, t, prueba, espec, ca)
+    lectura = _lectura(d, h, r, port, cli, conc, top_ent, info_ent, info_dir, t, prueba, espec, ca, minimo)
     return Resultado(tablas, figuras, lectura)
 
 
-def _lectura(d, h, r, port, cli, conc, top_ent, info_ent, info_dir, t, prueba, espec, ca) -> str:
+def _lectura(d, h, r, port, cli, conc, top_ent, info_ent, info_dir, t, prueba, espec, ca, minimo=MIN_FILA_CA) -> str:
     alcance = d.sede or "toda la universidad"
     p = port.set_index("servicio")
     total = h["valor_smmlv"].sum()
@@ -463,8 +488,11 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
     if ca is not None:
         txt += f"""
 6. ESPECIALIZACIÓN: QUÉ HACE CADA FACULTAD (figura 3, hojas especializacion y correspondencias)
-- Tabla de {t.shape[0]} facultades (con {MIN_FILA_CA} o más contratos RUP) por {t.shape[1]} segmentos UNSPSC.
-- Chi-cuadrado de independencia: chi2 = {prueba['chi2']:.0f}, gl = {prueba['gl']}, p = {prueba['p_valor']:.4f}.
+- Tabla de {t.shape[0]} unidades (con {minimo} o más contratos RUP) por {t.shape[1]} segmentos UNSPSC.
+""" + (f"""- {'Otra unidad' if len(ca['suplementarias']) == 1 else f"Otras {len(ca['suplementarias'])} unidades"} con menos contratos ({', '.join(f'{n} ({int(k)})' for n, k in ca['contratos_suplementarias'].items())})
+  aparecen en el mapa como puntos suplementarios: se ubican según su perfil, pero no definen los ejes.
+""" if ca['suplementarias'] is not None else "") + f"""- Chi-cuadrado de independencia: chi2 = {prueba['chi2']:.0f}, gl = {prueba['gl']}, p = {prueba['p_valor']:.4f}.
+  {'Atención: más del 20 % de las celdas tiene frecuencia esperada menor que 5; el p-valor es aproximado.' if prueba['pct_celdas_esperado_menor_5'] > 20 else ''}
   {'El tipo de servicio depende de la facultad: cada una tiene un perfil propio.' if prueba['p_valor'] < 0.05 else 'No hay evidencia de que el servicio dependa de la facultad.'}
   V de Cramér = {prueba['v_cramer']:.2f} (fuerza de la asociación: 0 = ninguna, 1 = total).
 - Residuo ajustado > 1,96: la facultad contrata ese segmento más de lo que indicaría su tamaño
@@ -480,7 +508,7 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
     else:
         txt += f"""
 6. ESPECIALIZACIÓN
-- No se calcula: se necesitan al menos 3 facultades con {MIN_FILA_CA} o más contratos RUP y aquí no las hay.
+- No se calcula: se necesitan al menos 3 unidades con {minimo} o más contratos RUP y aquí no las hay.
 """
     txt += """
 7. CÓMO USARLO

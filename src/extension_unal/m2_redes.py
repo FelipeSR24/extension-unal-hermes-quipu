@@ -280,43 +280,48 @@ def fig_grados(G: nx.Graph):
     return fig
 
 
-def fig_facultades(F: nx.Graph):
-    """Unidades en un círculo, agrupadas por sede; enlace si comparten MIN_ENTIDADES_COMUNES o más
-    entidades (grosor = entidades en común). Tamaño = proyectos con entidad."""
+def fig_facultades(F: nx.Graph, minimo: int = MIN_ENTIDADES_COMUNES):
+    """Todas las unidades con proyectos con entidad, en un círculo agrupadas por sede. Enlace si
+    comparten `minimo` o más entidades (grosor = entidades en común). Tamaño = proyectos con entidad.
+    Las unidades sin enlaces también se dibujan (en gris claro) para que ninguna desaparezca."""
     _estilo()
     H = F.copy()
-    H.remove_edges_from([(a, b) for a, b, w in F.edges(data="comunes") if w < MIN_ENTIDADES_COMUNES])
-    H.remove_nodes_from([n for n in list(H) if H.degree(n) == 0])
+    H.remove_edges_from([(a, b) for a, b, w in F.edges(data="comunes") if w < minimo])
     fig, ax = plt.subplots(figsize=(9, 9))
     if len(H) == 0:
-        ax.text(0.5, 0.5, "Sin pares de unidades con suficientes entidades en común", ha="center"); ax.axis("off")
+        ax.text(0.5, 0.5, "Sin unidades con entidades registradas", ha="center"); ax.axis("off")
         return fig
     sede = {n: (n.split(" - ")[0] if " - " in n else "") for n in H}
     orden = sorted(H, key=lambda n: (sede[n], -H.nodes[n]["proyectos"]))
     ang = {n: 2 * np.pi * i / len(orden) for i, n in enumerate(orden)}
     pos = {n: (np.cos(a), np.sin(a)) for n, a in ang.items()}
     w = np.array([H[a][b]["comunes"] for a, b in H.edges()])
-    nx.draw_networkx_edges(H, pos, ax=ax, width=0.3 + 4 * w / w.max(), alpha=0.3, edge_color="#1f4e79")
+    if len(w):
+        nx.draw_networkx_edges(H, pos, ax=ax, width=0.3 + 4 * w / w.max(), alpha=0.3, edge_color="#1f4e79")
     sedes = sorted(set(sede.values()))
     col = {s_: PALETA[i % len(PALETA)] for i, s_ in enumerate(sedes)}
     p = np.array([H.nodes[n]["proyectos"] for n in H])
+    aislada = {n: H.degree(n) == 0 for n in H}
     nx.draw_networkx_nodes(H, pos, ax=ax, node_size=30 + 500 * np.sqrt(p / p.max()),
-                           node_color=[col[sede[n]] for n in H], alpha=0.85)
+                           node_color=["#d9d9d9" if aislada[n] else col[sede[n]] for n in H],
+                           edgecolors=[col[sede[n]] for n in H], linewidths=1, alpha=0.9)
     for n, a in ang.items():
         txt = n.split(" - ", 1)[-1].replace("Facultad de ", "Fac. ").replace("Instituto de ", "Inst. ")
         txt = txt if len(txt) <= 34 else txt[:32] + "…"
         grados = np.degrees(a)
         voltear = 90 < grados < 270
-        ax.text(1.08 * np.cos(a), 1.08 * np.sin(a), txt, fontsize=6.5, rotation=grados + (180 if voltear else 0),
-                rotation_mode="anchor", ha="right" if voltear else "left", va="center", color=col[sede[n]])
+        ax.text(1.08 * np.cos(a), 1.08 * np.sin(a), txt + (" (sin enlace)" if aislada[n] else ""), fontsize=6.5,
+                rotation=grados + (180 if voltear else 0), rotation_mode="anchor",
+                ha="right" if voltear else "left", va="center", color=col[sede[n]],
+                style="italic" if aislada[n] else "normal")
     for s_, c in col.items():
         if s_:
             ax.scatter([], [], color=c, label=s_, s=40)
     if len(sedes) > 1:
         ax.legend(frameon=False, fontsize=7.5, loc="upper left", bbox_to_anchor=(-0.05, 1.02))
     ax.set_xlim(-1.75, 1.75); ax.set_ylim(-1.75, 1.75); ax.set_aspect("equal")
-    ax.set_title(f"Unidades que comparten entidades contratantes (enlace: {MIN_ENTIDADES_COMUNES} o más en común;\n"
-                 "grosor = entidades en común; tamaño = proyectos con entidad)", fontsize=9)
+    ax.set_title(f"Unidades que comparten entidades contratantes (enlace: {minimo} o más en común;\n"
+                 "grosor = entidades en común; tamaño = proyectos con entidad; gris = sin enlace)", fontsize=9)
     ax.axis("off")
     fig.tight_layout()
     return fig
@@ -365,15 +370,17 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
 
     carpeta.mkdir(parents=True, exist_ok=True)
     figuras = []
+    minimo = 1 if d.sede else MIN_ENTIDADES_COMUNES
     for fig, nombre in ((fig_red(gc, com), "1_red_director_entidad.png"), (fig_grados(G), "2_grados.png"),
-                        (fig_facultades(F), "3_facultades_comparten.png"), (fig_fragilidad(frag), "4_fragilidad.png")):
+                        (fig_facultades(F, minimo), "3_facultades_comparten.png"),
+                        (fig_fragilidad(frag), "4_fragilidad.png")):
         figuras.append(carpeta / nombre); fig.savefig(figuras[-1]); plt.close(fig)
 
     dir_c = cen[cen["tipo"] == "director"].drop(columns="tipo").head(20)
     ent_c = cen[cen["tipo"] == "entidad"].drop(columns="tipo").head(20)
     tablas = {"estructura": estructura, "directores_centrales": dir_c, "entidades_centrales": ent_c,
               "comunidades": comunidades.head(20), "facultades_comparten": fac_t, "fragilidad": frag}
-    lectura = _lectura(d, h, e, G, estructura, cen, comunidades, prueba, fac_t, frag)
+    lectura = _lectura(d, h, e, G, estructura, cen, comunidades, prueba, fac_t, frag, F, minimo)
     return Resultado(tablas, figuras, lectura)
 
 
@@ -385,7 +392,7 @@ def _texto_p(prueba: dict) -> str:
     return f"{k} de las {REPETICIONES_NULO} redes aleatorias lo igualaron o superaron."
 
 
-def _lectura(d, h, e, G, estructura, cen, comunidades, prueba, fac_t, frag) -> str:
+def _lectura(d, h, e, G, estructura, cen, comunidades, prueba, fac_t, frag, F, minimo) -> str:
     v = dict(estructura.values)
     alcance = d.sede or "toda la universidad"
     dirs = cen[cen["tipo"] == "director"]
@@ -440,7 +447,13 @@ qué tan frágil es la relación con los clientes?
   proporción de entidades en común sobre el total de entidades de ambas (0 a 1).
 - Par con más clientes en común: {p0['unidad_1']} y {p0['unidad_2']}
   ({p0['entidades_en_comun']} entidades; Jaccard = {p0['jaccard']:.2f}). Son candidatos naturales a ofertas conjuntas.
+- En la figura aparecen las {len(F)} unidades con proyectos con entidad registrada; se dibuja el enlace
+  cuando comparten {minimo} o más entidades.
 """
+        sueltas = [n for n in F if all(w < minimo for *_, w in F.edges(n, data="comunes"))]
+        if sueltas:
+            txt += ("- Sin enlace con ese umbral (comparten menos entidades o tienen pocos proyectos con entidad,\n"
+                    "  porque su oferta es sobre todo de cursos abiertos): " + "; ".join(sueltas) + ".\n")
     txt += f"""
 6. FRAGILIDAD (hoja fragilidad, figura 4)
 - Se mide qué parte del valor queda en entidades que pierden a todos los directores con quienes

@@ -36,7 +36,6 @@ import statsmodels.api as sm
 
 from .estadistica import embudo, limites_embudo, wilson
 from .integracion import DatosIntegrados
-from .lectura import nombres_entidad
 from .m3_supervivencia import NOMBRES, _diseno, construir_poblacion
 
 N_MIN = 10               # proyectos mínimos para clasificar a un actor
@@ -95,7 +94,7 @@ def paso_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame, pd.D
     df["facultad"] = df["facultad"].fillna("Sin facultad")
     if d.sede is None:
         df["facultad"] = df["sede"] + " - " + df["facultad"]
-    df["entidad"] = df["entidad_documento"].map(nombres_entidad(d.proyectos))
+    df["entidad"] = df["entidad_documento"].map(d.entidades["nombre"])
     df["entidad"] = df["entidad"].where(df["entidad"].isna(), df["entidad"] + " (" + df["entidad_documento"] + ")")
     corte = d.fecha_corte
     df["base_liquidacion_12m"] = df["fecha_fin_ejecucion"] <= corte - pd.Timedelta(days=365)

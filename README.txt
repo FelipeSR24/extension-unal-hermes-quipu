@@ -34,6 +34,7 @@ Copie los archivos exportados de cada corte en la carpeta data/raw/:
                                      varios; se unen)
     Hermes, contratos RUP            *RUP*.xlsx                                No
     Consolidado de alertas           *alertas*.xlsx                            No
+    Correcciones de entidades        *correcciones_entidades*.csv (nit,nombre) No
 
 Los patrones se cambian en config.toml. La carpeta data/ NO se sube a GitHub.
 
@@ -135,6 +136,15 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
                     Salió del ciclo de vida y no pasará al siguiente estado.
   Los análisis (cobertura, concordancia, discrepancias, supervivencia y series) usan solo los
   establecidos. Las otras etapas solo se describen.
+- Entidades contratantes: el documento se lee aunque venga con puntos, guion, saltos de línea o
+  caracteres extraños (891.480.035-9, 8600|29924-7); los NIT extranjeros alfanuméricos se
+  conservan. El nombre de cada NIT se toma, en este orden: del nombre más frecuente en Hermes
+  para ese NIT; del contrato RUP del mismo proyecto; del archivo de correcciones del usuario.
+  Si ninguno lo tiene, M0 lo lista (hoja entidades_sin_nombre) con una sugerencia sacada del
+  nombre del proyecto. Para corregirlo, cree data/raw/correcciones_entidades.csv así:
+      nit,nombre
+      811014994,Compañía de Galletas Noel S.A.S
+  La sugerencia no se aplica sola: un nombre equivocado sería peor que dejar el NIT.
 - Entidades contratantes: se identifican por NIT. Si el NIT trae el dígito de verificación
   (10 dígitos que empiezan por 8 o 9 y el último es el dígito correcto según la DIAN), se quita,
   para que la misma entidad no aparezca dos veces.

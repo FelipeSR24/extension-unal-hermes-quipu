@@ -277,28 +277,121 @@ def normalizar_nit(doc: pd.Series) -> pd.Series:
     return doc.map(f).astype("string")
 
 
-def nombres_entidad(df: pd.DataFrame) -> pd.Series:
-    """Nombre más frecuente de cada entidad (por NIT). Si ninguno de sus registros tiene nombre,
-    'NIT <número>'. Devuelve una serie indexada por entidad_documento."""
-    e = df.dropna(subset=["entidad_documento"])
-    nombre = e.dropna(subset=["entidad_nombre"]).groupby("entidad_documento")["entidad_nombre"].agg(
-        lambda s: s.mode().iat[0])
-    todos = pd.Index(e["entidad_documento"].unique())
-    return nombre.reindex(todos).fillna("NIT " + pd.Series(todos, index=todos).astype(str))
+_ENTIDAD = re.compile(r"^\s*([A-Za-z][A-Za-z\.\s]{0,8}?)\s*(\S+)\s+-\s*(.*)$", re.S)
+_ENTIDAD_PEGADA = re.compile(r"^\s*([A-Za-z\.]+)\s*([\d\-]+)\s*-\s*(.*)$", re.S)  # '890801167- NOMBRE'
+
+
+def limpiar_documento(token: str) -> str | None:
+    """Documento de la entidad tal como venga escrito: '891.480.035-9' -> '891480035' (el guion
+    separa el dígito de verificación), '8600|29924-7' -> '860029924', 'CTM140822BS2' se conserva
+    (identificación tributaria extranjera). '0' o vacío -> None."""
+    t = str(token).replace("\xad", "").strip()
+    if re.fullmatch(r"[\d\.\|\s]+-\d", t):
+        t = t.rsplit("-", 1)[0]
+    t = re.sub(r"[^0-9A-Za-z]", "", t).upper()
+    if t.isdigit():
+        t = t.lstrip("0")
+    return t or None
+
+
+def _una_entidad(texto: str) -> tuple[str | None, str | None, str | None]:
+    """'N.I.T. 891.480.035-9 - Universidad Tecnológica de Pereira' -> ('NIT', '891480035', nombre).
+    Si hay varias entidades separadas por ';', se toma la primera con documento válido."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None, None, None
+    partes = [p for p in re.split(r";\s*(?=[A-Za-z]\.?\s?[A-Za-z]\.?)", texto) if p.strip()]
+    primera = None
+    for parte in partes:
+        m = _ENTIDAD.match(parte) or _ENTIDAD_PEGADA.match(parte)
+        if not m:
+            primera = primera or (None, None, re.sub(r"\s+", " ", parte).strip())
+            continue
+        tipo = re.sub(r"[^A-Za-z]", "", m.group(1)).upper()
+        doc = limpiar_documento(m.group(2))
+        nombre = html.unescape(re.sub(r"\s+", " ", m.group(3)).strip()) or None
+        if doc:
+            return tipo, doc, nombre
+        primera = primera or (tipo, None, nombre)
+    return primera or (None, None, None)
+
+
+_SUFIJO = re.compile(r"\b(S\.?\s?A\.?\s?S\.?|S\.?\s?A\.?|E\.?\s?S\.?\s?P\.?|LTDA\.?)(?=\W|$)", re.I)
+_CONECTORES = {"de", "del", "la", "las", "los", "y", "&", "e"}
+
+
+def sugerir_nombre(texto: str) -> str | None:
+    """Sugerencia (para revisión humana, no se aplica sola) del nombre de una entidad a partir del
+    nombre u objeto del proyecto: una razón social (palabras con mayúscula inicial antes de S.A.S,
+    S.A., E.S.P. o Ltda.) o el nombre de una institución (Universidad, Institución, Municipio...)."""
+    if not isinstance(texto, str):
+        return None
+    for seg in reversed(re.sub(r"\s+", " ", texto).split(" - ")):
+        m = _SUFIJO.search(seg)
+        if m:
+            previas = seg[:m.start()].split()
+            nombre = []
+            for w in reversed(previas[-6:]):
+                if w[:1].isupper() or w.lower() in _CONECTORES:
+                    nombre.insert(0, w)
+                else:
+                    break
+            while nombre and nombre[0].lower() in _CONECTORES:
+                nombre.pop(0)
+            if nombre:
+                return " ".join(nombre + [m.group(1)])
+    m = re.search(r"((?:Institución|Universidad|Corporación|Fundación|Municipio|Alcaldía|Gobernación|Departamento|"
+                  r"Secretaría|Ministerio|Instituto|Hospital|Cámara)\b[^,.;:()\-]{3,70})", texto, re.I)
+    return m.group(1).strip() if m else None
+
+
+def leer_correcciones_entidades(rutas: list[Path]) -> pd.DataFrame:
+    """Archivo opcional (CSV con columnas nit y nombre) con nombres de entidad confirmados por el
+    usuario para NIT que no tienen nombre en ningún registro."""
+    if not rutas:
+        return pd.DataFrame(columns=["nit", "nombre"])
+    c = pd.read_csv(rutas[0], dtype=str, sep=None, engine="python", encoding="utf-8-sig")
+    c.columns = [normalizar(x).lower() for x in c.columns]
+    c["nit"] = normalizar_nit(c["nit"].map(limpiar_documento))
+    return c.dropna(subset=["nit", "nombre"])[["nit", "nombre"]].drop_duplicates("nit")
+
+
+def nombres_entidad(hermes: pd.DataFrame, rup: pd.DataFrame | None = None,
+                    correcciones: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Nombre de cada entidad (por NIT) y de dónde salió, en este orden de prioridad:
+    1. el nombre más frecuente entre los registros Hermes con ese NIT;
+    2. el nombre de la entidad en el contrato RUP del mismo proyecto (código Hermes);
+    3. el archivo de correcciones del usuario;
+    4. 'NIT <número>'.
+    Devuelve un DataFrame indexado por NIT con columnas nombre y fuente."""
+    e = hermes.dropna(subset=["entidad_documento"])
+    todos = pd.Index(e["entidad_documento"].unique(), name="nit")
+    out = pd.DataFrame(index=todos, columns=["nombre", "fuente"], dtype="object")
+    h = e.dropna(subset=["entidad_nombre"]).groupby("entidad_documento")["entidad_nombre"].agg(lambda s: s.mode().iat[0])
+    out.loc[h.index, ["nombre", "fuente"]] = np.c_[h.values, np.repeat("Hermes, mismo NIT", len(h))]
+    falta = out["nombre"].isna()
+    if rup is not None and falta.any():
+        r = (e[e["entidad_documento"].isin(out.index[falta])][["entidad_documento", "codigo_hermes"]]
+             .merge(rup[["codigo_hermes", "entidad_contratante"]].dropna(), on="codigo_hermes")
+             .groupby("entidad_documento")["entidad_contratante"].agg(lambda s: s.mode().iat[0]))
+        out.loc[r.index, ["nombre", "fuente"]] = np.c_[r.values, np.repeat("RUP, mismo proyecto", len(r))]
+    falta = out["nombre"].isna()
+    if correcciones is not None and len(correcciones) and falta.any():
+        c = correcciones.set_index("nit")["nombre"]
+        c = c[c.index.isin(out.index[falta])]
+        out.loc[c.index, ["nombre", "fuente"]] = np.c_[c.values, np.repeat("Archivo de correcciones", len(c))]
+    falta = out["nombre"].isna()
+    out.loc[falta, "nombre"] = "NIT " + out.index[falta].astype(str)
+    out.loc[falta, "fuente"] = "Sin nombre en ningún registro"
+    return out
 
 
 def _partir_entidad(entidad: pd.Series) -> pd.DataFrame:
-    """'N.I.T. 8300279041 - NOMBRE' -> tipo 'NIT', número '830027904' (sin dígito de verificación), nombre."""
-    s = entidad.astype("string").str.strip()
-    p = s.str.extract(r"^\s*([A-Za-z\.]+)\s*([\d\-]+)\s*-\s*(.*)$")
-    tipo = p[0].str.replace(".", "", regex=False).str.upper()
-    nombre = p[2].str.strip().where(p[2].notna(), s)
-    nombre = nombre.map(lambda x: html.unescape(x) if isinstance(x, str) else x)  # '&amp;' -> '&'
-    return pd.DataFrame({
-        "entidad_tipo_doc": tipo,
-        "entidad_documento": normalizar_nit(solo_digitos(p[1])),
-        "entidad_nombre": nombre.mask(nombre.fillna("").str.strip() == ""),
-    })
+    """Tipo de documento, documento (sin dígito de verificación) y nombre de la entidad contratante."""
+    filas = [_una_entidad(x) for x in entidad.astype(object).where(entidad.notna(), None)]
+    p = pd.DataFrame(filas, columns=["entidad_tipo_doc", "entidad_documento", "entidad_nombre"], index=entidad.index)
+    p["entidad_documento"] = normalizar_nit(p["entidad_documento"])
+    p["entidad_nombre"] = p["entidad_nombre"].astype("string")
+    return p
 
 
 def leer_hermes(rutas: list[Path]) -> pd.DataFrame:
