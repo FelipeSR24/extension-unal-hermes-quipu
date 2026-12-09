@@ -32,7 +32,7 @@ def columnas_integradas(p: pd.DataFrame) -> list[str]:
     base = ["origen", "sede_final", "codigo_hermes", "codigo_quipu", "empresa", "tipo_cruce",
             "nombre_proyecto", "facultad", "uab", "modalidad", "submodalidad", "estado_hermes", "q_estado",
             "origen_propuesta", "orden_entidad", "entidad_documento", "entidad_nombre", "valor",
-            "fecha_inicio", "fecha_fin_ejecucion", "fecha_limite_liquidacion", "fecha_liquidacion",
+            "fecha_inicio", "fecha_fin_ejecucion", "fecha_liquidacion_quipu", "fecha_liquidacion",
             "q_fecha_inicio", "q_fecha_fin", "q_n_fuentes", "rup_n_contratos", "rup_segmentos"]
     return [c for c in base if c in p.columns]
 
@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"  -> {sub}")
 
     if "m5" in args.modulos:
-        print("M5 alerta temprana (tarda alrededor de un minuto)...")
+        print("M5 alerta temprana: pronóstico del semáforo...")
         sub = carpeta / "M5_alerta"
         datos_modelo = None
         if cfg.sede:  # el modelo se entrena con todos los datos disponibles y se aplica a la sede
@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None) -> None:
         escribir_excel(r.tablas, sub / "M5_alerta.xlsx", "M5 Alerta temprana - " + titulo, m5_alerta.DESCRIPCIONES)
         escribir_texto(r.lectura, sub / "M5_lectura.txt")
         if r.vigentes is not None:
-            r.vigentes.to_csv(sub / "M5_riesgo_proyectos_vigentes.csv", index=False, encoding="utf-8-sig")
+            r.vigentes.to_csv(sub / "M5_pronostico_proyectos_vigentes.csv", index=False, encoding="utf-8-sig")
         print(f"  -> {sub}")
 
     if "m6" in args.modulos:

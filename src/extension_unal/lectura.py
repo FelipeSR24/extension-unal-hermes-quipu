@@ -52,7 +52,7 @@ COLUMNAS_HERMES = {
     "DOCUMENTO DIRECTOR": "documento_director", "SUPERVISOR PROYECTO": "nombre_supervisor",
     "DOCUMENTO SUPERVISOR": "documento_supervisor", "FECHA INICIO": "fecha_inicio",
     "FECHA FIN EJECUCION": "fecha_fin_ejecucion",
-    "FECHA LIQUIDACION QUIPU": "fecha_limite_liquidacion",
+    "FECHA LIQUIDACION QUIPU": "fecha_liquidacion_quipu",
     "ANO FIN PROYECTO": "anio_fin", "FUENTE FINANCIACION": "fuente_financiacion",
     "INGRESOS INTERNOS": "ingresos_internos", "INGRESOS EXTERNOS": "ingresos_externos",
     "TOTAL INGRESOS": "total_ingresos", "COSTOS DIRECTOS": "costos_directos",
@@ -277,15 +277,19 @@ def normalizar_nit(doc: pd.Series) -> pd.Series:
     return doc.map(f).astype("string")
 
 
-_ENTIDAD = re.compile(r"^\s*([A-Za-z][A-Za-z\.\s]{0,8}?)\s*(\S+)\s+-\s*(.*)$", re.S)
+_ENTIDAD = re.compile(r"^\s*([A-Za-z][A-Za-z\.]{0,8})\s+(\S+)\s+-\s*(.*)$", re.S)
 _ENTIDAD_PEGADA = re.compile(r"^\s*([A-Za-z\.]+)\s*([\d\-]+)\s*-\s*(.*)$", re.S)  # '890801167- NOMBRE'
 
 
 def limpiar_documento(token: str) -> str | None:
     """Documento de la entidad tal como venga escrito: '891.480.035-9' -> '891480035' (el guion
     separa el dígito de verificación), '8600|29924-7' -> '860029924', 'CTM140822BS2' se conserva
-    (identificación tributaria extranjera). '0' o vacío -> None."""
+    (identificación tributaria extranjera). '-1885' -> 'H1885': Hermes usa números negativos como
+    código interno de entidades registradas sin NIT; se conservan con prefijo H para no confundirlos
+    con un NIT. '0' o vacío -> None."""
     t = str(token).replace("\xad", "").strip()
+    if re.fullmatch(r"-\d+", t):
+        return "H" + t[1:].lstrip("0") if t[1:].strip("0") else None
     if re.fullmatch(r"[\d\.\|\s]+-\d", t):
         t = t.rsplit("-", 1)[0]
     t = re.sub(r"[^0-9A-Za-z]", "", t).upper()
@@ -416,7 +420,7 @@ def leer_hermes(rutas: list[Path]) -> pd.DataFrame:
     df["etapa"] = etapa_ciclo_vida(df["fase_num"], df["subestado"])
     df["establecido"] = df["etapa"].eq("Establecido")
     df = pd.concat([df, _partir_entidad(df["entidad_contratante"])], axis=1)
-    for c in ("fecha_corte", "fecha_inicio", "fecha_fin_ejecucion", "fecha_limite_liquidacion",
+    for c in ("fecha_corte", "fecha_inicio", "fecha_fin_ejecucion", "fecha_liquidacion_quipu",
               "fecha_resolucion_liquidacion", "fecha_creacion", "fecha_liquidacion"):
         df[c] = fecha(df[c])
     for c in ("pct_cumplimiento", "valor_proyecto", "ingresos_internos", "ingresos_externos",

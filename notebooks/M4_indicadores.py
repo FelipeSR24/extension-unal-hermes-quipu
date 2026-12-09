@@ -36,15 +36,15 @@ d = cargar_e_integrar(cfg)
 df, conteo, llave = m4.paso_poblacion(d)
 display(conteo)
 print("Actores con al menos", m4.N_MIN, "proyectos en el indicador principal:")
-base = df[df["base_liquidacion_12m"]]
+base = df[df["base_liquidacion_plazo"]]
 for nivel in m4.niveles_activos(d):
     n = base.groupby(nivel).size()
     print(f"  {m4.NIVELES[nivel]}: {(n >= m4.N_MIN).sum()} de {len(n)}")
 
 # %% Paso 2. Ajuste por tipo de proyecto (regresión logística)
 # Para qué: calcular la probabilidad esperada de cada proyecto según modalidad, valor, duración y
-# año, sin incluir a ningún actor. Razón de odds < 1: menos probable liquidar en 12 meses.
-IND = "liquidacion_12m"   # cambiar a "liquidacion_plazo" para el indicador secundario
+# año, sin incluir a ningún actor. Razón de odds < 1: menos probable liquidar dentro del plazo.
+IND = "liquidacion_plazo"   # cambiar a "antes_alerta_alta" para el indicador secundario
 p_esp, coef = m4.paso_ajuste(df, IND)
 p_ent, coef_ent = m4.paso_ajuste(df, IND, "entidad")
 display(coef.round(3))
@@ -67,6 +67,10 @@ for nivel in m4.niveles_activos(d):
 # tasa ajustada y clase. Cambie NIVEL para ver otro: "sede", "facultad", "director" o "entidad".
 NIVEL = "facultad"
 display(m4.tabla_salida(resultados[NIVEL][0]))
+
+# %% Paso 5. Semáforo PIMRE por actor
+# Para qué: ver en qué categoría del semáforo terminan liquidándose los proyectos de cada sede y facultad.
+display(m4.paso_semaforo_actor(df, d))
 
 # %% Guardar resultados
 # Para qué: escribir el Excel (ambos indicadores), las figuras, la lectura y la llave de directores

@@ -74,19 +74,22 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       1_liquidacion_total.png ... 4_modelo_factores.png
   M4_indicadores/
       M4_lectura.txt          explicación de la calificación de actores (empezar aquí)
-      M4_indicadores.xlsx     resumen, modelo de ajuste, sedes, facultades, directores, entidades
+      M4_indicadores.xlsx     resumen, modelo de ajuste, sedes, facultades, semáforo por actor,
+                              directores, entidades. Indicador principal: liquidado dentro del
+                              plazo normativo; secundario: liquidado antes de Alerta alta.
       1_embudo_sede.png ... 4_embudo_entidad.png
       CONFIDENCIAL_llave_directores.csv   código de cada director y su nombre. Solo uso interno:
                               no va en informes ni en el documento. Con --sede los códigos se
                               asignan dentro de la sede y no coinciden con los del nivel nacional.
   M5_alerta/
-      M5_lectura.txt          qué tan bien se anticipa el rezago al iniciar (empezar aquí)
-      M5_alerta.xlsx          datos, selección de variables, desempeño, niveles de riesgo,
-                              importancia, coeficientes, alertas, riesgo de proyectos vigentes
-      M5_riesgo_proyectos_vigentes.csv   todos los proyectos vigentes con su riesgo (director
-                              con código). Con --sede, el modelo se entrena con todos los datos
-                              disponibles y se aplica a la sede (códigos de director nacionales).
-      1_roc.png, 2_calibracion_y_niveles.png, 3_importancia.png
+      M5_lectura.txt          pronóstico del semáforo de liquidación (empezar aquí)
+      M5_alerta.xlsx          datos, selección de variables, desempeño, momentos, categorías,
+                              coeficientes, importancia, alertas, pronóstico de vigentes
+      M5_pronostico_proyectos_vigentes.csv   cada proyecto sin liquidar: semáforo hoy (dos
+                              alertas de la matriz), probabilidad de liquidarse en cada categoría
+                              y categoría esperada (director con código). Con --sede, el modelo
+                              se entrena con todos los datos y se aplica a la sede.
+      1_categorias_pronostico_vs_observado.png ... 4_importancia.png
   M6_series/
       M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
       M6_series.xlsx          serie, preparación, identificación, coeficientes, diagnóstico,
@@ -106,7 +109,7 @@ la marca "# %%". Cada celda hace un paso del análisis y muestra sus tablas y fi
     M2_redes.py            red bipartita, centralidad, Louvain con modelo nulo, Jaccard, fragilidad
     M3_supervivencia.py    población, Kaplan-Meier, plazo, log-rank, Cox / AFT
     M4_indicadores.py      indicadores, ajuste logístico, observado/esperado y embudos por nivel
-    M5_alerta.py           variables al inicio, selección temporal, modelos, alertas, riesgo vigente
+    M5_alerta.py           variables al inicio, selección temporal, AFT y Cox, semáforo pronosticado
     M6_series.py           serie, Box-Cox y STL, identificación Box-Jenkins, validación, pronóstico
 
 Requisitos (una vez): extensión "Jupyter" de Microsoft en VS Code (la sugiere al abrir el
@@ -157,6 +160,16 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
 - Entidades contratantes: se identifican por NIT. Si el NIT trae el dígito de verificación
   (10 dígitos que empiezan por 8 o 9 y el último es el dígito correcto según la DIAN), se quita,
   para que la misma entidad no aparezca dos veces.
+- Plazo normativo y semáforo PIMRE (módulo semaforo.py, igual que la Matriz de Seguimiento):
+    plazo = FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (60 días sin contrato; 6 meses con
+            entidad contratante; 180 días si falta). La fecha real de liquidación es FECHA FIN
+            PROCESO LIQUIDACION.
+    meses vencidos = días / 30 hasta la fecha de corte. 0 no vencido; 1 baja <= 6; 2 media <= 10;
+            3 media alta <= 15; 4 alta <= 25; 5 extemporaneidad > 25; 6 N/A sin fecha.
+    Dos escalas: desde FECHA FIN EJECUCION y desde FECHA LIQUIDACION QUIPU.
+    Se usa en M0 (semáforo al corte), M3 (categoría al liquidar), M4 (indicadores) y M5 (pronóstico).
+- Entidades sin NIT: Hermes las registra con un número negativo ("N.I.T. -1885 - ...") que es un
+  código interno; se conserva como H1885.
 - Con --sede, el filtro se aplica después de integrar, con la sede de Hermes (o la de Quipu si el
   proyecto no está en Hermes). Una sede que sube solo sus archivos obtiene el mismo resultado.
 
@@ -193,7 +206,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
     M2 Redes                    Red director-entidad, Louvain, unidades, fragilidad         Listo
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
     M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo
-    M5 Alerta temprana          Logit, LASSO, bosque; validación temporal; alertas          Listo
+    M5 Alerta temprana          Supervivencia (AFT/Cox) -> semáforo PIMRE; validación temp. Listo
     M6 Series de tiempo         Proyectos que inician por mes; Box-Jenkins con intervención Listo
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
 

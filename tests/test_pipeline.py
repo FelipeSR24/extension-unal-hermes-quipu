@@ -176,9 +176,10 @@ def test_documento_entidad_en_formatos_raros():
         "N.I.T. CTM140822BS2 - CARBON TRUST MEXICO",
         "C.E. 0 - SIN DOCUMENTO; N.I.T. 860014047 - ASOCIACION DE AVIADORES CIVILES",
         "N.I.T. 899999061 - UNIDAD DE CATASTRO\nDISTRITAL",
-        "N.I.T. 890801167 -"]))
+        "N.I.T. 890801167 -",
+        "N.I.T. -1885 - Gobernación de Cundinamarca"]))
     assert t["entidad_documento"].tolist() == ["891480035", "860029924", "CTM140822BS2", "860014047",
-                                               "899999061", "890801167"]
+                                               "899999061", "890801167", "H1885"]
     assert t["entidad_nombre"].iloc[0] == "Universidad Tecnológica de Pereira - UTP"
     assert t["entidad_nombre"].iloc[4] == "UNIDAD DE CATASTRO DISTRITAL"
     assert pd.isna(t["entidad_nombre"].iloc[5])
@@ -200,17 +201,46 @@ def test_prioridad_nombres_entidad():
 
 def test_m5_sin_fuga_y_corre(nacional, tmp_path):
     import numpy as np
+    import pandas as pd
     from extension_unal import m5_alerta as m5
     b, datos = m5.paso_datos(nacional)
     # El historial del director solo usa proyectos con resultado conocido antes del inicio:
     # sin historial, la tasa es exactamente la media a priori
     sin = b[b["dir_hist_n"] == 0]
     assert np.allclose(sin["dir_hist_tasa"], sin["dir_hist_tasa"].iloc[0])
-    # Ninguna variable usada en los conjuntos se calcula con fechas de liquidación
+    # Ninguna variable usada se calcula con fechas de liquidación
     usadas = {v for cat, num in m5.CONJUNTOS.values() for v in cat + num}
     assert not any("liquid" in v for v in usadas)
+    # La censura al corte de entrenamiento no deja ver liquidaciones posteriores
+    tr = b[~b["prueba"]]
+    T, E = m5.censurar(tr, m5.CORTE_ENTRENAMIENTO)
+    assert not ((E == 1) & (tr["fecha_liquidacion"] > m5.CORTE_ENTRENAMIENTO).to_numpy()).any()
     r = m5.ejecutar(nacional, tmp_path)
     des = r.tablas["desempeno"]
     assert (des["elegido"] == "Sí").sum() == 1
-    assert des["AUC"].between(0, 1).all()
-    assert r.vigentes["riesgo_rezago_%"].between(0, 100).all()
+    assert des["indice_C"].between(0, 1).all()
+    # Las probabilidades de las 6 categorías suman 100 % para cada proyecto vigente
+    probs = r.vigentes[[c for c in r.vigentes if c.startswith("prob_") and c != "prob_alta_o_extemporanea_%"]]
+    assert np.allclose(probs.sum(axis=1), 100, atol=0.6)
+
+
+def test_probabilidades_condicionadas():
+    import numpy as np
+    from extension_unal import m5_alerta as m5
+    # Curva exponencial con mediana de 300 días; plazo de 180
+    S = np.exp(-np.log(2) * m5.GRILLA / 300)[None, :]
+    p = m5.probabilidades(S, np.array([180.0]))[0]
+    assert abs(p.sum() - 1) < 1e-9 and abs(p[0] - (1 - np.exp(-np.log(2) * 180 / 300))) < 1e-3
+    # Si ya pasaron 400 días sin liquidar, ya no puede quedar dentro del plazo ni en Alerta baja
+    pc = m5.probabilidades(S, np.array([180.0]), np.array([400.0]))[0]
+    assert pc[0] == 0 and pc[1] == 0 and abs(pc.sum() - 1) < 1e-9
+
+
+def test_semaforo_igual_a_la_matriz():
+    import pandas as pd
+    from extension_unal.semaforo import categoria
+    # Pares (meses vencidos, alerta) tomados de la Matriz de Seguimiento PIMRE (corte 2026-11-22)
+    pares = [(20.8, "4. ALERTA ALTA"), (12.8, "3. ALERTA MEDIA ALTA"), (35.8, "5. ALERTA DE EXTEMPORANEIDAD"),
+             (6.8, "2. ALERTA MEDIA"), (5.9, "1. ALERTA BAJA"), (9.7, "2. ALERTA MEDIA"), (14.8, "3. ALERTA MEDIA ALTA"),
+             (-3.0, "0. NO VENCIDO"), (6.0, "1. ALERTA BAJA"), (25.0, "4. ALERTA ALTA"), (None, "6. N/A")]
+    assert categoria(pd.Series([m for m, _ in pares])).tolist() == [c for _, c in pares]

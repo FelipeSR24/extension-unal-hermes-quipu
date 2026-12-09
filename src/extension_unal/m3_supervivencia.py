@@ -6,7 +6,10 @@ Diseño
   proyectos que terminaron antes solo están en Hermes si seguían abiertos cuando se implantó.
 - Tiempo: días entre FECHA FIN EJECUCIÓN y FECHA FIN PROCESO LIQUIDACIÓN.
 - Evento: proyecto liquidado. Censura: no liquidado al corte (se sabe que lleva al menos t días).
-- Plazo normativo: FECHA LIQUIDACIÓN QUIPU - FECHA FIN EJECUCIÓN (60 o 180 días según modalidad).
+- Plazo normativo: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (columnas de Hermes): 60 días sin
+  contrato (abiertos al público) o 6 meses con entidad contratante; 180 días si falta.
+- Semáforo PIMRE: categoría (escala de liquidación Quipu) en la que termina liquidándose cada
+  proyecto, estimada con Kaplan-Meier sobre los días después del plazo.
 
 Métodos
 - Kaplan-Meier: curva de liquidación acumulada (1 - S(t)), mediana con IC 95 %.
@@ -36,6 +39,7 @@ from lifelines.utils import median_survival_times  # noqa: E402
 
 from .estadistica import wilson
 from .integracion import DatosIntegrados
+from .semaforo import CORTAS, DIAS_MES, distribucion_km, plazo_dias
 
 INICIO_COHORTE = pd.Timestamp("2018-01-01")
 MIN_GRUPO = 100          # grupos más pequeños se agrupan en "Otras"
@@ -44,6 +48,7 @@ ANIO_REFERENCIA = 2022   # centro de la variable año de fin
 DESCRIPCIONES = {
     "poblacion": "Cómo se construyó la población: incluidos, eventos, censurados y exclusiones.",
     "curvas": "Por grupo: proyectos, liquidados, mediana de días hasta la liquidación (IC 95 %) y proporción liquidada a 6, 12 y 24 meses.",
+    "semaforo": "Categoría del semáforo PIMRE (escala de liquidación Quipu) en la que terminan liquidándose los proyectos (Kaplan-Meier).",
     "plazo": "Por grupo: proporción liquidada dentro del plazo normativo entre proyectos cuyo plazo ya venció (IC 95 %).",
     "logrank": "Pruebas log-rank: ¿las curvas de liquidación son iguales entre grupos?",
     "supuestos": "Prueba de riesgos proporcionales del modelo de Cox (residuos de Schoenfeld) y comparación de distribuciones AFT por AIC.",
@@ -83,7 +88,7 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     inconsistentes = (h["dias"] < 0).sum()
     h = h[h["dias"] >= 0]
     pasos.append(("Sin fechas inconsistentes (liquidación antes del fin)", len(h)))
-    h["plazo_dias"] = (h["fecha_limite_liquidacion"] - fin).dt.days
+    h["plazo_dias"] = plazo_dias(h)
 
     # Covariables, todas categóricas para no perder casos por datos faltantes
     mod = h["modalidad"].fillna("Otra")
@@ -96,7 +101,7 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     cortes_v = v.quantile([0.25, 0.5, 0.75]).values
     h["valor_g"] = pd.cut(v, [-np.inf, *cortes_v, np.inf],
                           labels=["Q1 (menor valor)", "Q2", "Q3", "Q4 (mayor valor)"]).astype(object).fillna("Sin dato")
-    meses = (fin - h["fecha_inicio"]).dt.days / 30.4
+    meses = (fin - h["fecha_inicio"]).dt.days / DIAS_MES
     h["duracion_g"] = pd.cut(meses, [-np.inf, 3, 6, 12, np.inf],
                              labels=["Hasta 3 meses", "3 a 6 meses", "6 a 12 meses", "Más de 12 meses"]).astype(object).fillna("Sin dato")
     org = h["origen_propuesta"].fillna("Sin dato")
@@ -124,7 +129,7 @@ def resumen_km(df: pd.DataFrame, grupo: str | None) -> pd.DataFrame:
         fila = {"grupo": nombre, "proyectos": len(g), "liquidados": int(g["evento"].sum()),
                 "mediana_dias": med, "mediana_ic95": f"{li:.0f} a {ls:.0f}" if np.isfinite(ls) else f"{li:.0f} a no alcanzado"}
         for m in (6, 12, 24):
-            fila[f"liquidado_{m}m_%"] = round((1 - float(km.survival_function_at_times(m * 30.4).iloc[0])) * 100, 1)
+            fila[f"liquidado_{m}m_%"] = round((1 - float(km.survival_function_at_times(m * DIAS_MES).iloc[0])) * 100, 1)
         filas.append(fila)
     return pd.DataFrame(filas)
 
@@ -257,15 +262,15 @@ def _curvas(ax, df, grupo, titulo, plazos=True):
         km = KaplanMeierFitter().fit(g["dias"], g["evento"], label=f"{nombre} (n={len(g)})")
         sf = km.survival_function_
         ci = km.confidence_interval_
-        ax.step(sf.index / 30.4, (1 - sf.iloc[:, 0]) * 100, where="post", lw=1.4, label=km._label)
-        ax.fill_between(ci.index / 30.4, (1 - ci.iloc[:, 0]) * 100, (1 - ci.iloc[:, 1]) * 100, step="post", alpha=0.12)
+        ax.step(sf.index / DIAS_MES, (1 - sf.iloc[:, 0]) * 100, where="post", lw=1.4, label=km._label)
+        ax.fill_between(ci.index / DIAS_MES, (1 - ci.iloc[:, 0]) * 100, (1 - ci.iloc[:, 1]) * 100, step="post", alpha=0.12)
     if plazos:
         for p, txt in ((60, "plazo 60 días"), (180, "plazo 180 días")):
-            ax.axvline(p / 30.4, color="grey", ls=":", lw=1)
-            ax.text(p / 30.4 + 0.3, 3, txt, fontsize=7, color="grey", rotation=90, va="bottom")
+            ax.axvline(p / DIAS_MES, color="grey", ls=":", lw=1)
+            ax.text(p / DIAS_MES + 0.3, 3, txt, fontsize=7, color="grey", rotation=90, va="bottom")
     ax.set_xlim(0, 60)
     ax.set_ylim(0, 100)
-    ax.set_xlabel("Meses desde el fin de la ejecución")
+    ax.set_xlabel("Meses desde el fin de la ejecución (días / 30)")
     ax.set_ylabel("% de proyectos liquidados")
     ax.set_title(titulo)
     ax.grid(alpha=0.3)
@@ -359,6 +364,15 @@ def paso_plazo(df: pd.DataFrame, corte) -> pd.DataFrame:
     return p[["variable"] + [x for x in p.columns if x != "variable"]]
 
 
+def paso_semaforo(df: pd.DataFrame) -> pd.DataFrame:
+    """Categoría del semáforo PIMRE en la que terminan liquidándose los proyectos: total, por
+    modalidad y por unidad (Kaplan-Meier sobre los días después del plazo normativo)."""
+    t = pd.concat([distribucion_km(df).assign(variable="Total"),
+                   distribucion_km(df, "modalidad_g").assign(variable="Modalidad"),
+                   distribucion_km(df, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
+    return t[["variable"] + [x for x in t.columns if x != "variable"]]
+
+
 @dataclass
 class ModeloM3:
     tabla: pd.DataFrame      # coeficientes (TR o HR) con IC 95 %
@@ -386,16 +400,19 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     df, pob = construir_poblacion(d)
     curvas = paso_curvas(df)
     plazo = paso_plazo(df, d.fecha_corte)
+    sem = paso_semaforo(df)
     lr = logrank(df, VARIABLES_LOGRANK)
     m = paso_modelo(df)
     figuras = _figuras(carpeta, df, m.tabla, m.tipo)
-    tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "logrank": lr,
+    tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "semaforo": sem, "logrank": lr,
               "supuestos": m.supuestos, "modelo": m.tabla}
-    lectura = _lectura(d, pob, curvas, plazo, lr, m.tabla, m.supuestos, m.tipo, m.cumple_ph, m.concordancia)
+    lectura = _lectura(d, pob, curvas, plazo, lr, m.tabla, m.supuestos, m.tipo, m.cumple_ph, m.concordancia, sem)
     return Resultado(tablas, figuras, lectura)
 
 
-def _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc) -> str:
+def _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc, sem=None) -> str:
+    st = sem[sem["variable"] == "Total"].iloc[0] if sem is not None else None
+    semtxt = "; ".join(f"{c} {st[c + '_%']:.0f} %" for c in CORTAS) + "." if st is not None else ""
     v = dict(pob.values)
     tot = curvas[curvas["variable"] == "Total"].iloc[0]
     pt = plazo[plazo["variable"] == "Total"].iloc[0]
@@ -458,8 +475,16 @@ Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 3. CUÁNTO TARDA (figura 1, hoja curvas)
 - Mediana: {tot['mediana_dias']:.0f} días (IC 95 %: {tot['mediana_ic95']}). La mitad de los proyectos tarda más que eso.
 - Liquidados a los 6, 12 y 24 meses: {tot['liquidado_6m_%']:.0f} %, {tot['liquidado_12m_%']:.0f} % y {tot['liquidado_24m_%']:.0f} %.
-- Dentro del plazo normativo (60 o 180 días según modalidad): {pt['a_tiempo_IC95']},
-  entre {pt['proyectos_con_plazo_vencido']} proyectos cuyo plazo ya venció (hoja plazo).
+- Dentro del plazo normativo: {pt['a_tiempo_IC95']}, entre {pt['proyectos_con_plazo_vencido']} proyectos cuyo plazo
+  ya venció (hoja plazo). El plazo de cada proyecto es FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION
+  de Hermes: 60 días si no hay contrato (cursos abiertos) o 6 meses si hay entidad contratante.
+
+3b. SEMÁFORO PIMRE AL LIQUIDAR (hoja semaforo)
+- Con las mismas categorías de la Matriz de Seguimiento (meses vencidos = días / 30 desde la
+  FECHA LIQUIDACION QUIPU), Kaplan-Meier estima en qué categoría termina liquidándose un proyecto:
+  {semtxt}
+- Es decir, la mayoría de proyectos se liquida cuando ya está en alerta; esta es la base del
+  pronóstico de M5, que estima esas mismas probabilidades para cada proyecto.
 
 4. DIFERENCIAS ENTRE GRUPOS (figuras 2 y 3, hoja logrank)
 Por modalidad:

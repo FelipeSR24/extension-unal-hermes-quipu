@@ -6,11 +6,12 @@ dado el tipo de proyectos que manejan?
 Diseño
 - Población: la de M3 (proyectos establecidos que terminaron ejecución desde 2018).
 - Indicadores (1 = buen resultado):
-    liquidacion_12m     liquidado dentro de los 12 meses siguientes al fin de la ejecución,
-                        entre proyectos que terminaron hace al menos 12 meses (así todos tuvieron
-                        el mismo tiempo para liquidarse y no hay censura).
-    liquidacion_plazo   liquidado dentro del plazo normativo (60 o 180 días según modalidad),
-                        entre proyectos cuyo plazo ya venció.
+    liquidacion_plazo   PRINCIPAL. Liquidado dentro del plazo normativo (la norma): FECHA
+                        LIQUIDACION QUIPU - FECHA FIN EJECUCION de Hermes, 60 días sin contrato o
+                        6 meses con entidad contratante; entre proyectos cuyo plazo ya venció.
+    antes_alerta_alta   Liquidado antes de entrar en "4. ALERTA ALTA" del semáforo PIMRE (escala
+                        de liquidación Quipu: plazo + 15 meses), entre proyectos que ya cumplieron
+                        esa fecha. Así todos tuvieron el mismo tiempo y no hay censura.
 - Ajuste por tipo de proyecto (estandarización indirecta): una regresión logística con
   modalidad, valor, duración y año de fin da a cada proyecto su probabilidad esperada. Para cada
   actor se comparan los observados (O) con los esperados (E): O/E > 1 es mejor de lo esperado.
@@ -37,14 +38,16 @@ import statsmodels.api as sm
 from .estadistica import embudo, limites_embudo, wilson
 from .integracion import DatosIntegrados
 from .m3_supervivencia import NOMBRES, _diseno, construir_poblacion
+from .semaforo import CORTAS, DIAS_MES, distribucion_km
 
 N_MIN = 10               # proyectos mínimos para clasificar a un actor
 COVARIABLES = ["modalidad_g", "valor_g", "duracion_g", "anio_fin"]
 
 INDICADORES = {
-    "liquidacion_12m": "Liquidado en los 12 meses siguientes al fin de la ejecución",
-    "liquidacion_plazo": "Liquidado dentro del plazo normativo (60 o 180 días)",
+    "liquidacion_plazo": "Liquidado dentro del plazo normativo (60 días o 6 meses)",
+    "antes_alerta_alta": "Liquidado antes de Alerta alta (plazo + 15 meses)",
 }
+PRINCIPAL, SECUNDARIO = "liquidacion_plazo", "antes_alerta_alta"
 NIVELES = {"sede": "Sede", "facultad": "Facultad", "director": "Director", "entidad": "Entidad contratante"}
 HOJAS = {"sede": "sedes", "facultad": "facultades", "director": "directores", "entidad": "entidades"}
 CLASES = ["Mejor de lo esperado (99,8 %)", "Mejor de lo esperado (95 %)", "Dentro de lo esperado",
@@ -57,6 +60,7 @@ DESCRIPCIONES = {
     "modelo_ajuste": "Regresión logística del tipo de proyecto (razón de odds, IC 95 %) que da los esperados.",
     "sedes": "Por sede e indicador: observado (IC de Wilson), esperado, O/E (IC 95 %), tasa ajustada y clase.",
     "facultades": "Lo mismo por facultad.",
+    "semaforo_por_actor": "Por sede y facultad: % de proyectos que se liquida en cada categoría del semáforo PIMRE (Kaplan-Meier).",
     "directores": "Lo mismo por director (código; la llave está en un archivo aparte, confidencial).",
     "entidades": "Lo mismo por entidad contratante (solo proyectos con entidad registrada).",
 }
@@ -97,8 +101,9 @@ def paso_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame, pd.D
     df["entidad"] = df["entidad_documento"].map(d.entidades["nombre"])
     df["entidad"] = df["entidad"].where(df["entidad"].isna(), df["entidad"] + " (" + df["entidad_documento"] + ")")
     corte = d.fecha_corte
-    df["base_liquidacion_12m"] = df["fecha_fin_ejecucion"] <= corte - pd.Timedelta(days=365)
-    df["liquidacion_12m"] = ((df["evento"] == 1) & (df["dias"] <= 365)).astype(int)
+    limite_alta = df["plazo_dias"] + 15 * DIAS_MES     # entra en "4. ALERTA ALTA"
+    df["base_antes_alerta_alta"] = df["fecha_fin_ejecucion"] + pd.to_timedelta(limite_alta, "D") <= corte
+    df["antes_alerta_alta"] = ((df["evento"] == 1) & (df["dias"] <= limite_alta)).astype(int)
     vencido = df["plazo_dias"].notna() & (df["fecha_fin_ejecucion"] + pd.to_timedelta(df["plazo_dias"], "D") <= corte)
     df["base_liquidacion_plazo"] = vencido
     df["liquidacion_plazo"] = ((df["evento"] == 1) & (df["dias"] <= df["plazo_dias"])).astype(int)
@@ -241,6 +246,18 @@ def fig_embudo(t: pd.DataFrame, info: dict, etiquetar: str = "atipicos"):
 # Ejecución
 # ----------------------------------------------------------------------------
 
+def paso_semaforo_actor(df: pd.DataFrame, d: DatosIntegrados) -> pd.DataFrame:
+    """Categoría del semáforo PIMRE en la que terminan liquidándose los proyectos de cada sede y
+    facultad (con al menos N_MIN proyectos), estimada con Kaplan-Meier."""
+    partes = [distribucion_km(df).assign(nivel="Total")]
+    for nivel in [n for n in ("sede_", "facultad") if not (n == "sede_" and d.sede is not None)]:
+        g = df.groupby(nivel).filter(lambda x: len(x) >= N_MIN)
+        if len(g):
+            partes.append(distribucion_km(g, nivel).assign(nivel="Sede" if nivel == "sede_" else "Facultad"))
+    t = pd.concat(partes, ignore_index=True)
+    return t[["nivel"] + [c for c in t.columns if c != "nivel"]]
+
+
 def niveles_activos(d: DatosIntegrados) -> list[str]:
     return [n for n in NIVELES if not (n == "sede" and d.sede is not None)]
 
@@ -258,7 +275,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
             por_nivel[nivel].append(t)
             infos_todas.append(info)
             tablas_todas.append(t)
-            if ind == "liquidacion_12m" and info["actores_evaluados"] > 0:
+            if ind == PRINCIPAL and info["actores_evaluados"] > 0:
                 figuras_info.append((nivel, t, info))
 
     carpeta.mkdir(parents=True, exist_ok=True)
@@ -274,6 +291,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     tablas = {"resumen": (conteo, resumen), "modelo_ajuste": coef}
     for nivel in niveles_activos(d):
         tablas[HOJAS[nivel]] = tabla_salida(pd.concat(por_nivel[nivel], ignore_index=True))
+    tablas["semaforo_por_actor"] = paso_semaforo_actor(df, d)
     lectura = _lectura(d, conteo, resumen, tablas, coef)
     return Resultado(tablas, figuras, lectura, llave)
 
@@ -290,7 +308,7 @@ def _lista(t: pd.DataFrame, clase_inicio: str, maximo: int = 8) -> str:
 def _lectura(d, conteo, resumen, tablas, coef) -> str:
     alcance = d.sede or "toda la universidad"
     c = conteo.set_index("indicador")
-    i12, ipl = INDICADORES["liquidacion_12m"], INDICADORES["liquidacion_plazo"]
+    i12, ipl = INDICADORES[PRINCIPAL], INDICADORES[SECUNDARIO]
     r12 = resumen[resumen["indicador"] == i12].set_index("nivel")
     sig = coef[(coef["indicador"] == i12) & (coef["modelo"] == "Todos los proyectos") & (coef["p_valor"] < 0.05)
                & ~coef["categoria"].str.startswith("Sin dato")].sort_values("razon_odds")
@@ -302,11 +320,14 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
 tiempo más o menos de lo que se esperaría, dado el tipo de proyectos que manejan?
 
 2. INDICADORES (hoja resumen, primera tabla)
-- Principal: {i12.lower()}.
-  {c.loc[i12, 'porcentaje_IC95']} de {c.loc[i12, 'proyectos']} proyectos que terminaron hace al menos 12 meses.
+- Principal (la norma): {i12.lower()}.
+  {c.loc[i12, 'porcentaje_IC95']} de {c.loc[i12, 'proyectos']} proyectos cuyo plazo ya venció. El plazo de cada proyecto
+  es FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION en Hermes (60 días sin contrato; 6 meses con
+  entidad contratante; 180 días si falta).
   Todos tuvieron el mismo tiempo para liquidarse, así que es una proporción simple, sin censura.
-- Secundario: {ipl.lower()}.
-  {c.loc[ipl, 'porcentaje_IC95']} de {c.loc[ipl, 'proyectos']} proyectos con el plazo ya vencido.
+- Secundario (semáforo PIMRE): {ipl.lower()}.
+  {c.loc[ipl, 'porcentaje_IC95']} de {c.loc[ipl, 'proyectos']} proyectos que ya cumplieron esa fecha. Mide qué tan grave
+  es el incumplimiento: liquidar tarde, pero antes de que el semáforo sea crítico.
 - Población: la misma de M3 (proyectos establecidos que terminaron ejecución desde 2018).
 
 3. AJUSTE POR TIPO DE PROYECTO (hoja modelo_ajuste)
@@ -319,7 +340,7 @@ tiempo más o menos de lo que se esperaría, dado el tipo de proyectos que manej
        if d.sede else "") + f"""- Para cada actor: O = proyectos liquidados a tiempo, E = suma de sus probabilidades esperadas.
   O/E = 1,20 significa 20 % más proyectos a tiempo de lo esperado; O/E = 0,80, 20 % menos.
 - Factores del tipo de proyecto con efecto significativo (razón de odds, OR < 1 = menos probable
-  liquidar en 12 meses):
+  liquidar dentro del plazo):
 """
     for _, r in sig.iterrows():
         cat = f", {r['categoria']}" if r["categoria"] else ""
@@ -366,8 +387,11 @@ tiempo más o menos de lo que se esperaría, dado el tipo de proyectos que manej
 - Los actores "peor de lo esperado" no son necesariamente malos gestores: son los casos en que
   vale la pena revisar qué pasa (carga de trabajo, tipo de entidad, trámites). Los "mejor de lo
   esperado" pueden mostrar prácticas para replicar.
-- El indicador secundario (plazo normativo) aparece en las mismas hojas. Su porcentaje global es
-  bajo ({c.loc[ipl, 'porcentaje_IC95'].split(' (')[0]}), así que casi todos los actores lo incumplen.
+- El cumplimiento del plazo es bajo en toda la universidad ({c.loc[i12, 'porcentaje_IC95'].split(' (')[0]}), así que la comparación
+  dice quién incumple menos de lo esperado. El indicador secundario (antes de Alerta alta) aparece
+  en las mismas hojas y distingue a quienes, aunque tarde, liquidan antes de que el semáforo sea
+  crítico. La hoja semaforo_por_actor muestra, para sedes y facultades, en qué categoría del
+  semáforo terminan liquidándose sus proyectos (Kaplan-Meier, como en M3).
 - Los directores aparecen con código. La llave código-nombre está en
   CONFIDENCIAL_llave_directores.csv: es solo para uso interno y no debe ir en informes.
 """

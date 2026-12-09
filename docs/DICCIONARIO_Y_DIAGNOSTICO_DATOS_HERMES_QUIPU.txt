@@ -149,9 +149,13 @@ Llave primaria: CÓDIGO HERMES (entero de 4–5 dígitos, 100 % único).
                 FECHA CREACIÓN PROYECTO (desde 2017-01-16), FECHA RESOLUCIÓN LIQUIDACIÓN,
                 FECHA FIN PROCESO LIQUIDACIÓN. Están vacías en cerca de 33 % de los proyectos
                 (los que no pasaron de formulación).
-                FECHA LIQUIDACIÓN QUIPU es FECHA FIN EJECUCIÓN + 60 días (casi siempre en
-                Educación Continua) o + 180 días (casi siempre en Servicios Académicos). Es un plazo
-                calculado, no una fecha real.
+                FECHA LIQUIDACIÓN QUIPU es FECHA FIN EJECUCIÓN + 60 días o + 6 meses (180 a 184
+                días). Depende de si hay contrato: 6 meses en el 88 % de los proyectos con entidad
+                contratante y 60 días en el 97 % de los abiertos al público sin entidad. Es el plazo
+                normativo calculado por el sistema, no la fecha real de liquidación (que es FECHA FIN
+                PROCESO LIQUIDACIÓN).
+                ENTIDAD CONTRATANTE: "N.I.T. -1885 - Nombre" (número negativo) es un código interno
+                de Hermes para entidades sin NIT (330 proyectos establecidos); se guarda como H1885.
   Finanzas:     VALOR PROYECTO = TOTAL INGRESOS = INGRESOS INTERNOS + INGRESOS EXTERNOS (100 %).
                 COSTOS DIRECTOS + TRANSFERENCIAS PLANEADAS = TOTAL INGRESOS en 88 %.
                 TRANSFERENCIAS EJECUTADAS, DISTRIBUYE COSTOS INDIRECTOS, TRANSFERENCIAS MENORES

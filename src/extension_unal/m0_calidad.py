@@ -185,6 +185,26 @@ def problemas_registro(d: DatosIntegrados, p: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas, columns=["sistema", "problema", "casos"])
 
 
+def semaforo_pimre(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Semáforo de la Matriz de Seguimiento PIMRE al corte, para proyectos activos en Hermes
+    (formulación vigente o establecidos sin liquidar), por sede: ALERTA FIN EJECUCIÓN y ALERTA
+    LIQUIDACIÓN QUIPU (meses vencidos = días / 30 desde FECHA FIN EJECUCION y desde FECHA
+    LIQUIDACION QUIPU)."""
+    from .semaforo import CATEGORIAS, NA, semaforo_actual
+    p = d.proyectos[d.proyectos["codigo_hermes"].notna()]
+    sem = semaforo_actual(p, d.fecha_corte)
+    activos = p.index[sem["alerta_fin_ejecucion"] != NA]
+    salida = []
+    for col, nombre in (("alerta_fin_ejecucion", "ALERTA FIN EJECUCIÓN"), ("alerta_liquidacion_quipu", "ALERTA LIQUIDACIÓN QUIPU")):
+        t = pd.crosstab(p.loc[activos, "sede_final"], sem.loc[activos, col]).reindex(columns=CATEGORIAS, fill_value=0)
+        t.loc["TOTAL"] = t.sum()
+        t.insert(0, "activos", t.sum(axis=1))
+        t = t.reset_index().rename(columns={"sede_final": "sede"})
+        t.insert(0, "alerta", nombre)
+        salida.append(t)
+    return salida[0], salida[1]
+
+
 def entidades_sin_nombre(d: DatosIntegrados) -> pd.DataFrame:
     """NIT sin nombre en ningún registro, con el nombre de un proyecto y una sugerencia automática
     para que el usuario confirme el nombre en el archivo de correcciones."""
@@ -371,12 +391,34 @@ empresa + código Quipu, y se midió qué tan completos y coherentes son entre s
     return txt
 
 
+def _lectura_semaforo(sem) -> str:
+    fin, liq = (t.set_index("sede").loc["TOTAL"] for t in sem)
+    n = int(fin["activos"])
+    if n == 0:
+        return ""
+    def pct(fila, cats):
+        return sum(fila[c] for c in cats) / n * 100
+    altas = ["4. ALERTA ALTA", "5. ALERTA DE EXTEMPORANEIDAD"]
+    return f"""
+6. SEMÁFORO PIMRE AL CORTE (hoja semaforo_pimre)
+- Mismas categorías de la Matriz de Seguimiento a Proyectos de Extensión: meses vencidos = días / 30
+  hasta la fecha de corte; 0 no vencido, baja <= 6, media <= 10, media alta <= 15, alta <= 25,
+  extemporaneidad > 25. Se aplica a los {n} proyectos activos en Hermes (formulación vigente o
+  establecidos sin liquidar).
+- Desde la FECHA FIN EJECUCION: {fin['0. NO VENCIDO']} no vencidos; {pct(fin, altas):.0f} % en alerta alta o extemporaneidad.
+- Desde la FECHA LIQUIDACION QUIPU (plazo normativo): {liq['0. NO VENCIDO']} dentro del plazo; {pct(liq, altas):.0f} % en alerta alta o
+  extemporaneidad.
+"""
+
+
 DESCRIPCIONES = {
     "indicadores_clave": "Resumen de una página con las cifras principales.",
     "cobertura": "Por sede: proyectos de cada sistema que encuentran su pareja en el otro (IC 95 %), y motivos de los no cruzados.",
     "estados_cruzados": "Estado en Hermes (filas) frente a estado en Quipu (columnas), proyectos cruzados de todas las etapas (descriptivo).",
     "concordancia": "Por sede: clasificación de la concordancia de estados y kappa de Cohen (IC 95 %).",
     "discrepancias": "Por sede, proyectos establecidos: porcentaje de discrepancias (IC 95 %) y prueba chi-cuadrado de asociación con la sede.",
+    "semaforo_pimre": ("Semáforo de la Matriz de Seguimiento PIMRE al corte, proyectos activos en Hermes, por sede: "
+                       "meses vencidos (días / 30) desde el fin de ejecución y desde la fecha de liquidación Quipu."),
     "problemas_registro": "Conteo de problemas de registro detectados en Hermes y en Quipu.",
     "entidades_sin_nombre": ("NIT sin nombre en ningún registro, con una sugerencia tomada del nombre del proyecto. "
                              "Confirme y copie nit,nombre en data/raw/correcciones_entidades.csv."),
@@ -400,6 +442,8 @@ def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
         tablas["estados_cruzados"] = conc["estados_cruzados"]
         tablas["concordancia"] = tabla_concordancia(conc)
         tablas["discrepancias"] = tabla_discrepancias(disc)
+    sem = semaforo_pimre(d)
+    tablas["semaforo_pimre"] = sem
     tablas["problemas_registro"] = problemas_registro(d, p)
     sin_nombre = entidades_sin_nombre(d)
     if len(sin_nombre):
@@ -412,5 +456,5 @@ def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
     if not hay_cruce:
         notas.append("No hay proyectos cruzados entre Hermes y Quipu con este filtro: se omiten la "
                      "concordancia, las discrepancias y la muestra de auditoría.")
-    texto = _lectura(d, ind, conc, disc) + "\nNOTAS\n" + "\n".join("- " + n for n in notas) + "\n"
+    texto = _lectura(d, ind, conc, disc) + _lectura_semaforo(sem) + "\nNOTAS\n" + "\n".join("- " + n for n in notas) + "\n"
     return tablas, texto
