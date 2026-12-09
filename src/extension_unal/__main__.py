@@ -18,14 +18,14 @@ matplotlib.use("Agg")  # sin ventanas: las figuras se guardan en archivos
 
 import pandas as pd  # noqa: E402
 
-from . import m0_calidad, m3_supervivencia, m6_series
+from . import m0_calidad, m3_supervivencia, m4_indicadores, m6_series
 from .config import cargar_config  # noqa: E402
 from .integracion import cargar_e_integrar
 from .reporte import escribir_excel, escribir_texto
 
 warnings.filterwarnings("ignore")
 
-MODULOS = ["m0", "m3", "m6"]
+MODULOS = ["m0", "m3", "m4", "m6"]
 
 
 def columnas_integradas(p: pd.DataFrame) -> list[str]:
@@ -72,6 +72,17 @@ def main(argv: list[str] | None = None) -> None:
         escribir_excel(r.tablas, sub / "M3_supervivencia.xlsx", "M3 Supervivencia - " + titulo,
                        m3_supervivencia.DESCRIPCIONES)
         escribir_texto(r.lectura, sub / "M3_lectura.txt")
+        print(f"  -> {sub}")
+
+    if "m4" in args.modulos:
+        print("M4 indicadores por actor...")
+        sub = carpeta / "M4_indicadores"
+        r = m4_indicadores.ejecutar(datos, sub)
+        escribir_excel(r.tablas, sub / "M4_indicadores.xlsx", "M4 Indicadores por actor - " + titulo,
+                       m4_indicadores.DESCRIPCIONES)
+        escribir_texto(r.lectura, sub / "M4_lectura.txt")
+        # Llave código-nombre de directores: confidencial, solo para uso interno
+        r.llave_directores.to_csv(sub / "CONFIDENCIAL_llave_directores.csv", index=False, encoding="utf-8-sig")
         print(f"  -> {sub}")
 
     if "m6" in args.modulos:

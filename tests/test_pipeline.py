@@ -114,3 +114,18 @@ def test_cuadernos_compilan():
     assert len(cuadernos) >= 4
     for c in cuadernos:
         py_compile.compile(str(c), doraise=True)
+
+
+def test_m4_corre(nacional, tmp_path):
+    from extension_unal import m4_indicadores as m4
+    r = m4.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 4
+    conteo, resumen = r.tablas["resumen"]
+    # Cada actor evaluado queda en exactamente una de las cinco clases
+    evaluados = resumen["evaluados (n >= %d)" % m4.N_MIN]
+    assert (resumen[m4.CLASES].sum(axis=1) == evaluados).all()
+    # La llave de directores no se repite y cubre todos los códigos de las tablas
+    assert r.llave_directores["codigo"].is_unique
+    assert set(r.tablas["directores"]["actor"]) <= set(r.llave_directores["codigo"])
+    # Las tablas solo muestran actores clasificables
+    assert (r.tablas["directores"]["proyectos"] >= m4.N_MIN).all()

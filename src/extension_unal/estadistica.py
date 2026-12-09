@@ -84,3 +84,58 @@ def asignacion_neyman(estratos: pd.DataFrame, margen: float, confianza: float,
     e["n_h"] = e[["n_h", "N"]].min(axis=1).clip(lower=np.minimum(2, e["N"]))
     e.attrs["n_total"] = int(e["n_h"].sum())
     return e
+
+
+def embudo(df: pd.DataFrame, actor: str, y: str, p_esp: str, n_min: int = 10,
+           confianza: tuple[float, float] = (0.95, 0.998)) -> tuple[pd.DataFrame, dict]:
+    """Comparación de actores con razón observado/esperado y gráfico de embudo (Spiegelhalter, 2005).
+
+    df: una fila por proyecto, con el resultado y (0/1) y su probabilidad esperada p_esp según el
+    tipo de proyecto (estandarización indirecta). Para cada actor: O = éxitos, E = suma de p_esp,
+    tasa ajustada r = (O / E) * p0, con p0 la tasa global, y
+    z = (r - p0) / raíz(p0 (1 - p0) / n), que es lo que dibuja el gráfico de embudo (tasa ajustada
+    frente a n con límites p0 +- z raíz(p0 (1 - p0) / n)); así la clase coincide con el gráfico.
+    - clasificacion: compara cada actor con lo esperado usando solo la variación por azar
+      (límites de 95 % y 99,8 %). Responde: ¿este actor difiere de lo esperado?
+    - atipico_sobredispersion: además admite que los actores varían entre sí más que por azar
+      (sobredispersión phi = promedio de z^2 winsorizado al 10 %, Spiegelhalter 2005). Responde:
+      ¿es extremo incluso frente a la variación habitual entre actores? (límite de 99,8 %).
+    Solo se clasifican actores con n >= n_min."""
+    p0 = df[y].mean()
+    g = df.groupby(actor).agg(n=(y, "size"), observados=(y, "sum"), esperados=(p_esp, "sum"))
+    g["V"] = df.assign(_v=df[p_esp] * (1 - df[p_esp])).groupby(actor)["_v"].sum()
+    g["oe"] = g["observados"] / g["esperados"]
+    g["z"] = (g["oe"] * p0 - p0) / np.sqrt(p0 * (1 - p0) / g["n"])
+    ev = g[g["n"] >= n_min]
+    k = len(ev)
+    if k >= 3:
+        lo, hi = np.percentile(ev["z"], [10, 90])
+        phi = float(np.mean(np.clip(ev["z"], lo, hi) ** 2))
+        p_phi = float(stats.chi2.sf(k * phi, k))
+    else:
+        phi, p_phi = 1.0, 1.0
+    phi_usado = phi if (phi > 1 and p_phi < 0.05) else 1.0
+    za, zb = (stats.norm.ppf(1 - (1 - c) / 2) for c in confianza)
+    se = np.sqrt(g["V"]) / g["esperados"]
+    g["oe_ic_inf"] = (g["oe"] - za * se).clip(lower=0)
+    g["oe_ic_sup"] = g["oe"] + za * se
+    g["tasa_observada"] = g["observados"] / g["n"]
+    g["tasa_esperada"] = g["esperados"] / g["n"]
+    g["tasa_ajustada"] = (g["oe"] * p0).clip(0, 1)
+    z = g["z"]
+    clase = np.select([z >= zb, z >= za, z <= -zb, z <= -za],
+                      ["Mejor de lo esperado (99,8 %)", "Mejor de lo esperado (95 %)",
+                       "Peor de lo esperado (99,8 %)", "Peor de lo esperado (95 %)"], "Dentro de lo esperado")
+    evaluado = g["n"] >= n_min
+    g["clasificacion"] = np.where(evaluado, clase, f"Sin clasificar (menos de {n_min} proyectos)")
+    extremo = (z / math.sqrt(phi_usado)).abs() >= zb
+    g["atipico_sobredispersion"] = np.where(evaluado, np.where(extremo, "Sí", "No"), "")
+    info = {"tasa_global": p0, "actores": len(g), "actores_evaluados": k, "phi": phi, "p_sobredispersion": p_phi,
+            "phi_usado": phi_usado, "z_95": za, "z_998": zb, "n_min": n_min}
+    return g.reset_index(), info
+
+
+def limites_embudo(p0: float, n: np.ndarray, z: float, phi: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+    """Límites de control de una proporción p0 para cada tamaño n (aproximación normal)."""
+    m = z * np.sqrt(phi * p0 * (1 - p0) / n)
+    return np.clip(p0 - m, 0, 1), np.clip(p0 + m, 0, 1)

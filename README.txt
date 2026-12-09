@@ -61,6 +61,13 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       M3_lectura.txt          explicación del análisis de tiempo hasta la liquidación (empezar aquí)
       M3_supervivencia.xlsx   población, curvas, plazo, log-rank, supuestos y modelo
       1_liquidacion_total.png ... 4_modelo_factores.png
+  M4_indicadores/
+      M4_lectura.txt          explicación de la calificación de actores (empezar aquí)
+      M4_indicadores.xlsx     resumen, modelo de ajuste, sedes, facultades, directores, entidades
+      1_embudo_sede.png ... 4_embudo_entidad.png
+      CONFIDENCIAL_llave_directores.csv   código de cada director y su nombre. Solo uso interno:
+                              no va en informes ni en el documento. Con --sede los códigos se
+                              asignan dentro de la sede y no coinciden con los del nivel nacional.
   M6_series/
       M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
       M6_series.xlsx          serie, preparación, identificación, coeficientes, diagnóstico,
@@ -77,6 +84,7 @@ la marca "# %%". Cada celda hace un paso del análisis y muestra sus tablas y fi
     00_integracion.py      lectura de archivos, etapa del ciclo de vida e integración
     M0_calidad.py          cobertura, concordancia, discrepancias, problemas y muestra de auditoría
     M3_supervivencia.py    población, Kaplan-Meier, plazo, log-rank, Cox / AFT
+    M4_indicadores.py      indicadores, ajuste logístico, observado/esperado y embudos por nivel
     M6_series.py           serie, Box-Cox y STL, identificación Box-Jenkins, validación, pronóstico
 
 Requisitos (una vez): extensión "Jupyter" de Microsoft en VS Code (la sugiere al abrir el
@@ -127,9 +135,10 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
         texto.py, sedes.py    normalización de texto, fechas y sedes
         lectura.py            lectores de Quipu, Hermes, RUP y Alertas
         integracion.py        cruce y universo integrado
-        estadistica.py        Wilson, kappa, chi-cuadrado, asignación de Neyman
+        estadistica.py        Wilson, kappa, chi-cuadrado, Neyman, embudo observado/esperado
         m0_calidad.py         módulo M0
         m3_supervivencia.py   módulo M3
+        m4_indicadores.py     módulo M4
         m6_series.py          módulo M6
         reporte.py            salida a Excel
         __main__.py           punto de entrada
@@ -146,7 +155,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
     M1 Capacidades              Qué se contrata, con quién y por cuánto                     Pendiente
     M2 Redes                    Grafos director-entidad y facultad-entidad                  Pendiente
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
-    M4 Indicadores por actor    Tasas con IC, contracción, embudos, observado/esperado      Pendiente
+    M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo
     M5 Alerta temprana          Logit, LASSO, Random Forest; validez de las alertas         Pendiente
     M6 Series de tiempo         Proyectos que inician por mes; Box-Jenkins con intervención Listo
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
