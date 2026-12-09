@@ -69,6 +69,32 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
 
 Pruebas: pytest (usan los archivos de data/raw).
 
+3.1 EJECUTAR POR CELDAS (como los chunks de RStudio o las celdas de Colab)
+--------------------------------------------------------------------------
+La carpeta notebooks/ tiene un cuaderno por módulo. Son archivos .py divididos en celdas con
+la marca "# %%". Cada celda hace un paso del análisis y muestra sus tablas y figuras.
+
+    00_integracion.py      lectura de archivos, etapa del ciclo de vida e integración
+    M0_calidad.py          cobertura, concordancia, discrepancias, problemas y muestra de auditoría
+    M3_supervivencia.py    población, Kaplan-Meier, plazo, log-rank, Cox / AFT
+    M6_series.py           serie, Box-Cox y STL, identificación Box-Jenkins, validación, pronóstico
+
+Requisitos (una vez): extensión "Jupyter" de Microsoft en VS Code (la sugiere al abrir el
+proyecto) y ipykernel, que se instala con pip install -e ".[completo]".
+
+Uso:
+  1. Abrir el cuaderno. Encima de cada "# %%" aparecen "Run Cell", "Run Below" y "Debug Cell".
+  2. "Run Cell" (o Shift + Enter) ejecuta ese bloque; el resultado sale en la ventana
+     interactiva de la derecha. La primera vez se elige el intérprete .venv.
+  3. Ejecutar las celdas en orden, de arriba hacia abajo: cada una usa lo que calculó la anterior.
+  4. Para analizar una sede, cambiar SEDE = "" por SEDE = "MANIZALES" en la primera celda.
+  5. La última celda de cada módulo guarda los mismos archivos que python -m extension_unal.
+
+Los cuadernos llaman a las mismas funciones que la ejecución completa (paso_curvas, paso_modelo,
+paso_identificacion, etc.), así que los resultados son idénticos. Los resultados no quedan
+guardados dentro del .py; por eso se pueden subir a GitHub sin datos. Si se exporta un cuaderno
+a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
+
 
 4. REGLAS DE INTEGRACIÓN
 ------------------------
@@ -107,6 +133,7 @@ Pruebas: pytest (usan los archivos de data/raw).
         m6_series.py          módulo M6
         reporte.py            salida a Excel
         __main__.py           punto de entrada
+    notebooks/                cuadernos por celdas de cada módulo (ver 3.1)
     tests/                    pruebas
     docs/                     diccionario de datos y diagnóstico
     data/raw/                 archivos de entrada (no se versionan)

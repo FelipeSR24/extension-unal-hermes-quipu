@@ -104,3 +104,13 @@ def test_etapa_ciclo_vida():
     assert etapa_ciclo_vida(fase, sub).tolist() == [
         "En formulación", "No vigente", "No vigente",
         "Establecido", "No vigente", "No vigente", "Establecido", "Establecido"]
+
+
+def test_cuadernos_compilan():
+    """Los cuadernos por celdas deben ser Python válido (se ejecutan completos en VS Code)."""
+    import py_compile
+    from pathlib import Path
+    cuadernos = sorted((Path(__file__).parents[1] / "notebooks").glob("*.py"))
+    assert len(cuadernos) >= 4
+    for c in cuadernos:
+        py_compile.compile(str(c), doraise=True)

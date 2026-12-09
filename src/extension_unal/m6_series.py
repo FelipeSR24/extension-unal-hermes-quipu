@@ -18,9 +18,7 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy import stats  # noqa: E402
@@ -220,12 +218,14 @@ def _fechas(indice):
     return indice.to_timestamp()
 
 
-def _figuras(carpeta: Path, y, x, stl, lam, s, z_dif, res_final, ajuste, pron, val, nombre_dif):
-    carpeta.mkdir(parents=True, exist_ok=True)
-    rutas = []
-    t = _fechas(y.index)
+def _estilo():
     plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
 
+
+def fig_serie(y: pd.Series, x: pd.Series):
+    """Serie observada con el periodo de la intervención sombreado."""
+    _estilo()
+    t = _fechas(y.index)
     fig, ax = plt.subplots(figsize=(9, 3.4))
     ax.plot(t, y.values, color="#1f4e79", lw=1.3)
     sombra = x[x == 1].index
@@ -236,35 +236,57 @@ def _figuras(carpeta: Path, y, x, stl, lam, s, z_dif, res_final, ajuste, pron, v
     ax.set_title("Proyectos de extensión que inician ejecución")
     ax.set_ylabel("Proyectos")
     ax.grid(alpha=0.3)
-    rutas.append(carpeta / "1_serie.png"); fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+    fig.tight_layout()
+    return fig
 
+
+def fig_stl(desc: "Descripcion", y: pd.Series):
+    """Descomposición STL de la serie transformada: tendencia, estacionalidad y residuo."""
+    _estilo()
+    t = _fechas(y.index)
+    stl = desc.stl
     fig, axs = plt.subplots(4, 1, figsize=(9, 6.5), sharex=True)
     for a, v, n in zip(axs, [stl.observed, stl.trend, stl.seasonal, stl.resid],
                        ["Serie transformada", "Tendencia", "Estacionalidad", "Residuo"]):
         a.plot(t, v, color="#1f4e79", lw=1)
         a.set_ylabel(n, fontsize=8)
         a.grid(alpha=0.3)
-    axs[0].set_title(f"Descomposición STL (transformación lambda = {lam:g})")
-    rutas.append(carpeta / "2_descomposicion.png"); fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+    axs[0].set_title(f"Descomposición STL (transformación lambda = {desc.lam:g})")
+    fig.tight_layout()
+    return fig
 
+
+def fig_fac(ident: "Identificacion", s: int):
+    """FAC y FACP de la serie con las diferencias elegidas en la identificación."""
+    _estilo()
+    z = ident.z_dif
     fig, axs = plt.subplots(1, 2, figsize=(9, 3.2))
-    plot_acf(z_dif, lags=min(3 * s, len(z_dif) // 2 - 1), ax=axs[0], title=f"FAC - {nombre_dif}")
-    plot_pacf(z_dif, lags=min(3 * s, len(z_dif) // 2 - 1), ax=axs[1], method="ywm", title=f"FACP - {nombre_dif}")
-    rutas.append(carpeta / "3_fac_facp.png"); fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+    plot_acf(z, lags=min(3 * s, len(z) // 2 - 1), ax=axs[0], title=f"FAC - {ident.nombre_dif}")
+    plot_pacf(z, lags=min(3 * s, len(z) // 2 - 1), ax=axs[1], method="ywm", title=f"FACP - {ident.nombre_dif}")
+    fig.tight_layout()
+    return fig
 
-    r = res_final.resid[res_final.loglikelihood_burn:]
+
+def fig_residuos(final: "ModeloFinal", s: int):
+    """Residuos del modelo final: serie, FAC y gráfico QQ normal."""
+    _estilo()
+    r = final.res.resid[final.res.loglikelihood_burn:]
     fig, axs = plt.subplots(1, 3, figsize=(10, 3.1))
     axs[0].plot(r, color="#1f4e79", lw=0.9); axs[0].axhline(0, color="k", lw=0.6)
     axs[0].set_title("Residuos")
     plot_acf(r, lags=min(2 * s, len(r) // 2 - 1), ax=axs[1], title="FAC de residuos")
     stats.probplot(r, dist="norm", plot=axs[2]); axs[2].set_title("QQ normal")
     axs[2].set_xlabel("Cuantiles teóricos"); axs[2].set_ylabel("Residuos ordenados")
-    rutas.append(carpeta / "4_diagnostico_residuos.png"); fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+    fig.tight_layout()
+    return fig
 
+
+def fig_pronostico(y: pd.Series, val: "Validacion", pron: pd.DataFrame):
+    """Serie observada, pronóstico de validación (último año) y pronóstico con intervalos."""
+    _estilo()
     fig, ax = plt.subplots(figsize=(9, 3.6))
-    ax.plot(t, y.values, color="#1f4e79", lw=1.2, label="Observado")
-    tv = _fechas(val.index)
-    ax.plot(tv, val["pronostico_validacion"], color="#ed7d31", lw=1.2, ls="--",
+    ax.plot(_fechas(y.index), y.values, color="#1f4e79", lw=1.2, label="Observado")
+    ax.plot(_fechas(val.tabla.index), val.tabla["pronostico_validacion"], color="#ed7d31", lw=1.2, ls="--",
             label="Pronóstico de validación")
     tp = _fechas(pron.index)
     ax.plot(tp, pron["pronostico"], color="#c00000", lw=1.4, label="Pronóstico")
@@ -272,38 +294,95 @@ def _figuras(carpeta: Path, y, x, stl, lam, s, z_dif, res_final, ajuste, pron, v
     ax.fill_between(tp, pron["li_80"], pron["ls_80"], color="#c00000", alpha=0.2, label="IC 80 %")
     ax.set_title("Validación y pronóstico")
     ax.set_ylabel("Proyectos"); ax.grid(alpha=0.3); ax.legend(frameon=False, ncol=3, fontsize=8)
-    rutas.append(carpeta / "5_pronostico.png"); fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
-    return rutas
+    fig.tight_layout()
+    return fig
+
+
+def _guardar(fig, ruta: Path) -> Path:
+    fig.savefig(ruta)
+    plt.close(fig)
+    return ruta
 
 
 # ----------------------------------------------------------------------------
-# Ejecución
+# Ejecución por pasos (los mismos que usa el cuaderno notebooks/M6_series.py)
 # ----------------------------------------------------------------------------
 
-def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
+@dataclass
+class Serie:
+    y: pd.Series       # proyectos por periodo
+    x: pd.Series       # intervención (1 en el aislamiento de 2020)
+    s: int             # periodos por año (12 o 4)
+    frecuencia: str
+
+
+@dataclass
+class Descripcion:
+    lam_mv: float      # lambda de Box-Cox por máxima verosimilitud
+    lam: float         # lambda usado (redondeado a 0, 0,5 o 1)
+    z: pd.Series       # serie transformada
+    stl: object
+    f_tend: float
+    f_est: float
+    kw_p: float        # Kruskal-Wallis entre periodos del año
+
+
+@dataclass
+class Identificacion:
+    ruta: pd.DataFrame
+    eleg: pd.Series
+    cand: pd.DataFrame
+    X: np.ndarray
+    nombres_x: list
+    D: int
+    d: int
+    deterministica: bool
+    z_dif: pd.Series
+    nombre_dif: str
+    ent: np.ndarray    # máscara de entrenamiento (todo menos el último año)
+
+
+@dataclass
+class Validacion:
+    tabla: pd.DataFrame        # observado y pronóstico del último año
+    comparacion: pd.DataFrame  # errores frente a modelos de referencia
+
+
+@dataclass
+class ModeloFinal:
+    res: object
+    coef: pd.DataFrame
+    diagnostico: pd.DataFrame
+    efecto: dict               # efecto de la intervención en proyectos por periodo
+
+
+def paso_serie(d: DatosIntegrados) -> Serie:
+    """1. Construcción de la serie y de la variable de intervención."""
     y, s, frecuencia = construir_serie(d)
-    x = variable_intervencion(y.index)
-    h = s  # horizonte: un año
-    n = len(y)
+    return Serie(y, variable_intervencion(y.index), s, frecuencia)
 
-    # 2-3. Transformación, descomposición y prueba de estacionalidad
+
+def paso_descripcion(sr: Serie) -> Descripcion:
+    """2-3. Transformación de Box-Cox, descomposición STL y prueba de estacionalidad."""
+    y, s = sr.y, sr.s
     lam_mv, lam = elegir_transformacion(y)
     z = pd.Series(transformar(y, lam), index=y.index)
     stl, f_tend, f_est = fuerzas_stl(z, s)
     sin_tend = pd.Series(stl.observed - stl.trend, index=y.index)
     grupos = [g.values for _, g in sin_tend.groupby(y.index.month if s == 12 else y.index.quarter)]
-    kw = stats.kruskal(*grupos)
+    return Descripcion(lam_mv, lam, z, stl, f_tend, f_est, stats.kruskal(*grupos).pvalue)
 
-    # 4-5. Ciclo de Box-Jenkins: diferenciación, identificación, estimación y diagnóstico.
-    #   - D inicial por fuerza estacional STL (> 0.64).
-    #   - d por ADF y KPSS.
-    #   - Elección por AICc entre modelos con residuos blancos (función elegir).
-    #   - Si sin D el AR estacional tiene IC que incluye 1: raíz unitaria estacional -> D = 1.
-    #   - Si con D el MA estacional tiene IC que incluye -1: sobrediferenciación; la diferencia
-    #     estacional y el MA se cancelan, lo que indica estacionalidad determinística -> se modela
-    #     con un efecto fijo por periodo del año y errores ARMA.
-    corte_ent = y.index[-h]
-    ent = y.index < corte_ent
+
+def paso_identificacion(sr: Serie, desc: Descripcion) -> Identificacion:
+    """4-5. Ciclo de Box-Jenkins: diferenciación, identificación, estimación y diagnóstico.
+      - D inicial por fuerza estacional STL (> 0.64); d por ADF y KPSS.
+      - Elección por AICc entre modelos con residuos blancos (función elegir).
+      - Si sin D el AR estacional tiene IC que incluye 1: raíz unitaria estacional -> D = 1.
+      - Si con D el MA estacional tiene IC que incluye -1: sobrediferenciación; la diferencia
+        estacional y el MA se cancelan, lo que indica estacionalidad determinística -> se modela
+        con un efecto fijo por periodo del año y errores ARMA."""
+    y, x, s, z, f_est = sr.y, sr.x, sr.s, desc.z, desc.f_est
+    ent = y.index < y.index[-s]
     ruta = []
 
     def diferencias(serie, D):
@@ -353,9 +432,15 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     nombre_dif = "serie" + (" con diferencia estacional" if D else "") + (" y regular" if d_ else "")
     if deterministica:
         nombre_dif = "serie" + (" con diferencia regular" if d_ else "")
+    return Identificacion(ruta, eleg, cand, X, nombres_x, D, d_, deterministica, z_dif, nombre_dif, ent)
 
-    # 6. Validación fuera de muestra: el último año no se usa para estimar
-    res_ent = ajustar_ent(eleg, X)
+
+def paso_validacion(sr: Serie, desc: Descripcion, ident: Identificacion) -> Validacion:
+    """6. Validación fuera de muestra: el último año no se usa para estimar. Se compara con el
+    ingenuo estacional y con Holt-Winters."""
+    y, s, z, lam, ent, eleg, X = sr.y, sr.s, desc.z, desc.lam, ident.ent, ident.eleg, ident.X
+    h = s
+    res_ent = _ajustar(z[ent].values, X[ent], eleg["orden"], eleg["estacional"])
     val_z = res_ent.get_forecast(h, exog=X[~ent]).predicted_mean
     val = pd.DataFrame({"observado": y[~ent].values, "pronostico_validacion": invertir(val_z, lam)},
                        index=y.index[~ent])
@@ -373,10 +458,13 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
         {"modelo": "Ingenuo estacional (mismo periodo del año anterior)", **errores(val["observado"], ingenuo)},
         {"modelo": "Holt-Winters aditivo amortiguado", **errores(val["observado"], hw_pron)},
     ])
+    return Validacion(val, comparacion)
 
-    # Modelo final con toda la serie: diagnóstico de residuos
-    # Errores estándar robustos (cuasi máxima verosimilitud): válidos aunque los residuos no sean
-    # normales ni de varianza constante.
+
+def paso_modelo_final(sr: Serie, desc: Descripcion, ident: Identificacion) -> ModeloFinal:
+    """Modelo final con toda la serie y diagnóstico de residuos. Errores estándar robustos (cuasi
+    máxima verosimilitud): válidos aunque los residuos no sean normales ni de varianza constante."""
+    s, z, lam, eleg, X = sr.s, desc.z, desc.lam, ident.eleg, ident.X
     res = _ajustar(z.values, X, eleg["orden"], eleg["estacional"], robusto=True)
     r = res.resid[res.loglikelihood_burn:]
     lb = acorr_ljungbox(r, lags=[s, 2 * s], return_df=True)
@@ -394,66 +482,93 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     ])
     diagnostico["conclusion_5pct"] = np.where(diagnostico["p_valor"] > 0.05, "No se rechaza H0", "Se rechaza H0")
 
-    renombre = {f"x{i + 1}": nm for i, nm in enumerate(nombres_x)}
+    renombre = {f"x{i + 1}": nm for i, nm in enumerate(ident.nombres_x)}
     renombre["intercept"] = "constante"
     ic = np.asarray(res.conf_int())
     coef = pd.DataFrame({"parametro": [renombre.get(p, p) for p in res.model.param_names],
                          "estimacion": res.params, "error_estandar": res.bse, "z": res.params / res.bse,
                          "p_valor": res.pvalues, "ic95_inf": ic[:, 0], "ic95_sup": ic[:, 1]})
-
-    # 7. Pronóstico
-    futuro = pd.period_range(y.index[-1] + 1, periods=h, freq=y.index.freq)
-    Xf, _ = matriz_exog(futuro, pd.Series(0.0, index=futuro), s, deterministica)
-    fc = res.get_forecast(h, exog=Xf)
-    m = fc.predicted_mean
-    i95, i80 = np.asarray(fc.conf_int(alpha=0.05)), np.asarray(fc.conf_int(alpha=0.20))
-    pron = pd.DataFrame({"pronostico": invertir(m, lam), "li_80": invertir(i80[:, 0], lam),
-                         "ls_80": invertir(i80[:, 1], lam), "li_95": invertir(i95[:, 0], lam),
-                         "ls_95": invertir(i95[:, 1], lam)}, index=futuro).clip(lower=0)
-
     # Efecto de la intervención en proyectos por periodo, evaluado en el nivel medio de la serie
     beta = coef.loc[coef["parametro"] == "pandemia (intervención)", ["estimacion", "ic95_inf", "ic95_sup"]].iloc[0]
     nivel = float(np.mean(z))
     efecto = {k: float(invertir(nivel + beta[k], lam) - invertir(nivel, lam)) for k in beta.index}
+    return ModeloFinal(res, coef, diagnostico, efecto)
 
-    # Tablas de salida (pocas y legibles)
-    serie = pd.DataFrame({"periodo": y.index.astype(str), "proyectos": y.values.astype(int),
-                          "pandemia": x.values.astype(int)})
-    preparacion = pd.DataFrame([
-        ("Frecuencia", frecuencia), ("Periodo", f"{y.index[0]} a {y.index[-1]} ({n} observaciones)"),
-        ("Lambda de Box-Cox (máxima verosimilitud)", round(lam_mv, 3)),
-        ("Transformación usada", {0.0: "logaritmo", 0.5: "raíz cuadrada", 1.0: "ninguna"}[lam]),
-        ("Fuerza de la tendencia (STL, 0 a 1)", round(f_tend, 3)),
-        ("Fuerza de la estacionalidad (STL, 0 a 1)", round(f_est, 3)),
-        ("Kruskal-Wallis entre periodos del año: p-valor", round(kw.pvalue, 4)),
-        ("Tipo de estacionalidad", "determinística (efectos fijos)" if deterministica else
-         ("estocástica con diferencia estacional" if D else "estocástica (SARIMA)")),
-        ("Modelo final", eleg["modelo"] + " + intervención"),
+
+def paso_pronostico(sr: Serie, desc: Descripcion, ident: Identificacion, final: ModeloFinal) -> pd.DataFrame:
+    """7. Pronóstico de un año con intervalos de predicción de 80 % y 95 % (sin pandemia)."""
+    y, s, lam = sr.y, sr.s, desc.lam
+    futuro = pd.period_range(y.index[-1] + 1, periods=s, freq=y.index.freq)
+    Xf, _ = matriz_exog(futuro, pd.Series(0.0, index=futuro), s, ident.deterministica)
+    fc = final.res.get_forecast(s, exog=Xf)
+    m = fc.predicted_mean
+    i95, i80 = np.asarray(fc.conf_int(alpha=0.05)), np.asarray(fc.conf_int(alpha=0.20))
+    return pd.DataFrame({"pronostico": invertir(m, lam), "li_80": invertir(i80[:, 0], lam),
+                         "ls_80": invertir(i80[:, 1], lam), "li_95": invertir(i95[:, 0], lam),
+                         "ls_95": invertir(i95[:, 1], lam)}, index=futuro).clip(lower=0)
+
+
+def paso_perfil_anual(sr: Serie, desc: Descripcion, ident: Identificacion, final: ModeloFinal):
+    """Proyectos esperados en cada periodo de un año típico sin pandemia (solo con estacionalidad
+    determinística y sin diferencia regular)."""
+    if not (ident.deterministica and ident.d == 0):
+        return None
+    y, x, s, lam, res, coef = sr.y, sr.x, sr.s, desc.lam, final.res, final.coef
+    ar = sum(v for k, v in zip(res.model.param_names, res.params) if k.startswith("ar.L"))
+    c = coef.loc[coef["parametro"] == "constante", "estimacion"].iloc[0]
+    mu = c / (1 - ar)
+    ef = [0.0] + coef[coef["parametro"].str.contains("frente a")]["estimacion"].tolist()
+    etiquetas = MESES if s == 12 else ["T1", "T2", "T3", "T4"]
+    obs = y[x == 0]
+    return pd.DataFrame({"periodo_del_anio": etiquetas,
+                         "proyectos_esperados": invertir(mu + np.array(ef), lam).round(1),
+                         "promedio_observado": obs.groupby(obs.index.month if s == 12
+                                                           else obs.index.quarter).mean().round(1).values})
+
+
+def tabla_preparacion(sr: Serie, desc: Descripcion, ident: Identificacion) -> pd.DataFrame:
+    y = sr.y
+    return pd.DataFrame([
+        ("Frecuencia", sr.frecuencia), ("Periodo", f"{y.index[0]} a {y.index[-1]} ({len(y)} observaciones)"),
+        ("Lambda de Box-Cox (máxima verosimilitud)", round(desc.lam_mv, 3)),
+        ("Transformación usada", {0.0: "logaritmo", 0.5: "raíz cuadrada", 1.0: "ninguna"}[desc.lam]),
+        ("Fuerza de la tendencia (STL, 0 a 1)", round(desc.f_tend, 3)),
+        ("Fuerza de la estacionalidad (STL, 0 a 1)", round(desc.f_est, 3)),
+        ("Kruskal-Wallis entre periodos del año: p-valor", round(desc.kw_p, 4)),
+        ("Tipo de estacionalidad", "determinística (efectos fijos)" if ident.deterministica else
+         ("estocástica con diferencia estacional" if ident.D else "estocástica (SARIMA)")),
+        ("Modelo final", ident.eleg["modelo"] + " + intervención"),
     ], columns=["elemento", "valor"])
-    # Perfil del año típico (sin pandemia): proyectos esperados en cada periodo del año
-    perfil = None
-    if deterministica and d_ == 0:
-        ar = sum(v for k, v in zip(res.model.param_names, res.params) if k.startswith("ar.L"))
-        c = coef.loc[coef["parametro"] == "constante", "estimacion"].iloc[0]
-        mu = c / (1 - ar)
-        ef = [0.0] + coef[coef["parametro"].str.contains("frente a")]["estimacion"].tolist()
-        etiquetas = MESES if s == 12 else ["T1", "T2", "T3", "T4"]
-        perfil = pd.DataFrame({"periodo_del_anio": etiquetas,
-                               "proyectos_esperados": invertir(mu + np.array(ef), lam).round(1),
-                               "promedio_observado": y[x == 0].groupby(y[x == 0].index.month if s == 12
-                                                                         else y[x == 0].index.quarter).mean().round(1).values})
+
+
+def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
+    sr = paso_serie(d)
+    desc = paso_descripcion(sr)
+    ident = paso_identificacion(sr, desc)
+    val = paso_validacion(sr, desc, ident)
+    final = paso_modelo_final(sr, desc, ident)
+    pron = paso_pronostico(sr, desc, ident, final)
+    perfil = paso_perfil_anual(sr, desc, ident, final)
+
+    carpeta.mkdir(parents=True, exist_ok=True)
+    figuras = [_guardar(fig_serie(sr.y, sr.x), carpeta / "1_serie.png"),
+               _guardar(fig_stl(desc, sr.y), carpeta / "2_descomposicion.png"),
+               _guardar(fig_fac(ident, sr.s), carpeta / "3_fac_facp.png"),
+               _guardar(fig_residuos(final, sr.s), carpeta / "4_diagnostico_residuos.png"),
+               _guardar(fig_pronostico(sr.y, val, pron), carpeta / "5_pronostico.png")]
+
+    serie = pd.DataFrame({"periodo": sr.y.index.astype(str), "proyectos": sr.y.values.astype(int),
+                          "pandemia": sr.x.values.astype(int)})
     pron_tabla = pron.round(1).reset_index(names="periodo")
     pron_tabla["periodo"] = pron_tabla["periodo"].astype(str)
-
-    figuras = _figuras(carpeta, y, x, stl, lam, s, z_dif, res, None, pron, val, nombre_dif)
-    tablas = {"serie": serie, "preparacion": preparacion, "identificacion": ruta,
-              "coeficientes": coef, "diagnostico": diagnostico, "validacion": comparacion,
-              "pronostico": pron_tabla}
+    tablas = {"serie": serie, "preparacion": tabla_preparacion(sr, desc, ident), "identificacion": ident.ruta,
+              "coeficientes": final.coef, "diagnostico": final.diagnostico, "validacion": val.comparacion}
     if perfil is not None:
-        tablas = {**{k: v for k, v in tablas.items() if k != "pronostico"}, "perfil_anual": perfil,
-                  "pronostico": pron_tabla}
-    lectura = _lectura(d, y, s, lam, f_tend, f_est, kw.pvalue, deterministica, ruta, eleg, cand,
-                       comparacion, coef, diagnostico, pron, efecto, perfil)
+        tablas["perfil_anual"] = perfil
+    tablas["pronostico"] = pron_tabla
+    lectura = _lectura(d, sr.y, sr.s, desc.lam, desc.f_tend, desc.f_est, desc.kw_p, ident.deterministica,
+                       ident.ruta, ident.eleg, ident.cand, val.comparacion, final.coef, final.diagnostico,
+                       pron, final.efecto, perfil)
     return Resultado(tablas, figuras, lectura)
 
 

@@ -12,10 +12,14 @@ import argparse
 import time
 import warnings
 
-import pandas as pd
+import matplotlib
+
+matplotlib.use("Agg")  # sin ventanas: las figuras se guardan en archivos
+
+import pandas as pd  # noqa: E402
 
 from . import m0_calidad, m3_supervivencia, m6_series
-from .config import cargar_config
+from .config import cargar_config  # noqa: E402
 from .integracion import cargar_e_integrar
 from .reporte import escribir_excel, escribir_texto
 

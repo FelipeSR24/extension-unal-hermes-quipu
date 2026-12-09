@@ -9,3 +9,6 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ipynb_checkpoints/
+
+# Cuadernos exportados a .ipynb: guardan resultados con datos institucionales
+*.ipynb

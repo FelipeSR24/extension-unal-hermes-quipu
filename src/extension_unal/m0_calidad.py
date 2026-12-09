@@ -216,7 +216,7 @@ def _pct(p, li, ls) -> str:
     return f"{p * 100:.1f} % ({li * 100:.1f} a {ls * 100:.1f})"
 
 
-def _tabla_cobertura(cob: dict) -> pd.DataFrame:
+def tabla_cobertura(cob: dict) -> pd.DataFrame:
     q = cob["cobertura_quipu"].rename(columns={"sede_final": "sede"})
     h = cob["cobertura_hermes"].rename(columns={"sede_final": "sede"})
     out = pd.DataFrame({"sede": q["sede"], "proyectos_quipu_extension": q["n"],
@@ -244,14 +244,14 @@ def _tabla_cobertura(cob: dict) -> pd.DataFrame:
     return out[cols].fillna("")
 
 
-def _tabla_concordancia(conc: dict) -> pd.DataFrame:
+def tabla_concordancia(conc: dict) -> pd.DataFrame:
     c = conc["concordancia_por_sede"].rename(columns={"sede_final": "sede"})
     k = conc["kappa_liquidado"][["sede", "n", "kappa", "ic_inf", "ic_sup"]]
     k = k.assign(kappa_IC95=[f"{a:.2f} ({b:.2f} a {d:.2f})" for a, b, d in k[["kappa", "ic_inf", "ic_sup"]].values])
     return c.merge(k[["sede", "kappa_IC95"]], on="sede", how="left")
 
 
-def _tabla_discrepancias(disc: dict) -> pd.DataFrame:
+def tabla_discrepancias(disc: dict) -> pd.DataFrame:
     t = disc["discrepancias_por_sede"]
     principales = ["Estado inconsistente (pendiente en Hermes o en Quipu)", "Fecha de inicio distinta",
                    "Documento del director distinto"]
@@ -373,11 +373,11 @@ def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
     plan = aud["plan_muestra_auditoria"] if aud else None
 
     ind = _indicadores(d, p, cob, conc, disc, plan)
-    tablas = {"indicadores_clave": ind, "cobertura": _tabla_cobertura(cob)}
+    tablas = {"indicadores_clave": ind, "cobertura": tabla_cobertura(cob)}
     if hay_cruce:
         tablas["estados_cruzados"] = conc["estados_cruzados"]
-        tablas["concordancia"] = _tabla_concordancia(conc)
-        tablas["discrepancias"] = _tabla_discrepancias(disc)
+        tablas["concordancia"] = tabla_concordancia(conc)
+        tablas["discrepancias"] = tabla_discrepancias(disc)
     tablas["problemas_registro"] = problemas_registro(d, p)
     if aud:
         pl = plan[["sede", "N_proyectos", "p_observada", "n_muestra"]].copy()

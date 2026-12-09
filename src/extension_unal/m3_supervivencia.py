@@ -26,9 +26,7 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from lifelines import (CoxPHFitter, KaplanMeierFitter, LogLogisticAFTFitter,  # noqa: E402
@@ -274,20 +272,22 @@ def _curvas(ax, df, grupo, titulo, plazos=True):
     ax.legend(frameon=False, fontsize=7, loc="lower right")
 
 
-def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
-    carpeta.mkdir(parents=True, exist_ok=True)
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
-    rutas = []
-    for i, (grupo, titulo) in enumerate([(None, "Liquidación acumulada (Kaplan-Meier)"),
-                                         ("modalidad_g", "Por modalidad"),
-                                         ("unidad", "Por sede" if "Otras sedes" in set(df["unidad"]) or df["unidad"].nunique() > 1 else "Por unidad")], start=1):
-        if grupo and df[grupo].nunique() < 2:
-            continue
-        fig, ax = plt.subplots(figsize=(8, 4))
-        _curvas(ax, df, grupo, titulo)
-        rutas.append(carpeta / f"{i}_liquidacion_{'total' if grupo is None else grupo}.png")
-        fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+GRAFICOS_KM = [(None, "Liquidación acumulada (Kaplan-Meier)"), ("modalidad_g", "Por modalidad"),
+               ("unidad", "Por sede o facultad")]
 
+
+def fig_curvas(df: pd.DataFrame, grupo: str | None, titulo: str):
+    """Curva de liquidación acumulada (1 - Kaplan-Meier), total o por grupo."""
+    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    fig, ax = plt.subplots(figsize=(8, 4))
+    _curvas(ax, df, grupo, titulo)
+    fig.tight_layout()
+    return fig
+
+
+def fig_modelo(tmod: pd.DataFrame, tipo: str):
+    """Gráfico de bosque: razón de tiempo (AFT) o de riesgos (Cox) de cada factor, con IC 95 %."""
+    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
     col = "HR" if tipo == "Cox" else "razon_de_tiempo"
     t = tmod.iloc[::-1].reset_index(drop=True)
     fig, ax = plt.subplots(figsize=(9, 0.32 * len(t) + 1.4))
@@ -297,6 +297,7 @@ def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
     ax.scatter(t[col], range(len(t)), color=color, zorder=3, s=18)
     ax.axvline(1, color="k", lw=0.8)
     ax.set_yticks(range(len(t)))
+
     def corto(a, b):
         b = b.replace("Invitación directa entre dependencias de la Universidad Nacional", "Entre dependencias UNAL")
         b = b.replace(" (menor valor)", "").replace(" (mayor valor)", "")
@@ -312,44 +313,85 @@ def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
                   "Razón de tiempo (TR). > 1: tarda más que la referencia; < 1: tarda menos")
     ax.set_title(f"Factores asociados al tiempo de liquidación ({tipo}; gris = no significativo)", fontsize=9)
     ax.grid(alpha=0.3, axis="x")
-    rutas.append(carpeta / "4_modelo_factores.png")
-    fig.tight_layout(); fig.savefig(rutas[-1]); plt.close(fig)
+    fig.tight_layout()
+    return fig
+
+
+def _guardar(fig, ruta: Path) -> Path:
+    fig.savefig(ruta)
+    plt.close(fig)
+    return ruta
+
+
+def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    rutas = []
+    for i, (grupo, titulo) in enumerate(GRAFICOS_KM, start=1):
+        if grupo and df[grupo].nunique() < 2:
+            continue
+        nombre = f"{i}_liquidacion_{'total' if grupo is None else grupo}.png"
+        rutas.append(_guardar(fig_curvas(df, grupo, titulo), carpeta / nombre))
+    rutas.append(_guardar(fig_modelo(tmod, tipo), carpeta / "4_modelo_factores.png"))
     return rutas
 
 
 # ----------------------------------------------------------------------------
-# Ejecución
+# Ejecución por pasos (los mismos que usa el cuaderno notebooks/M3_supervivencia.py)
 # ----------------------------------------------------------------------------
+
+VARIABLES_LOGRANK = {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "valor_g": "Valor del proyecto",
+                     "duracion_g": "Duración de la ejecución", "origen_g": "Origen de la propuesta"}
+
+
+def paso_curvas(df: pd.DataFrame) -> pd.DataFrame:
+    """Mediana de Kaplan-Meier y porcentaje liquidado a 6, 12 y 24 meses: total, por modalidad y por unidad."""
+    c = pd.concat([resumen_km(df, None).assign(variable="Total"),
+                   resumen_km(df, "modalidad_g").assign(variable="Modalidad"),
+                   resumen_km(df, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
+    return c[["variable"] + [x for x in c.columns if x != "variable"]]
+
+
+def paso_plazo(df: pd.DataFrame, corte) -> pd.DataFrame:
+    """Proporción liquidada dentro del plazo normativo (Wilson): total, por modalidad y por unidad."""
+    p = pd.concat([cumplimiento_plazo(df, corte, None).assign(variable="Total"),
+                   cumplimiento_plazo(df, corte, "modalidad_g").assign(variable="Modalidad"),
+                   cumplimiento_plazo(df, corte, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
+    return p[["variable"] + [x for x in p.columns if x != "variable"]]
+
+
+@dataclass
+class ModeloM3:
+    tabla: pd.DataFrame      # coeficientes (TR o HR) con IC 95 %
+    tipo: str                # 'Cox' o 'AFT <distribución>'
+    supuestos: pd.DataFrame  # prueba de Schoenfeld y, si aplica, AIC de las distribuciones AFT
+    cumple_ph: bool
+    concordancia: float
+
+
+def paso_modelo(df: pd.DataFrame) -> ModeloM3:
+    """Paso 1: Cox y prueba de riesgos proporcionales (Schoenfeld).
+    Paso 2: si el supuesto no se cumple, modelo AFT con la distribución de menor AIC."""
+    variables = [v for v in ["modalidad_g", "unidad", "valor_g", "duracion_g", "origen_g", "anio_fin"]
+                 if df[v].nunique() > 1]
+    cph, X, mapa, sup = ajustar_cox(df, variables)
+    cumple_ph = bool((sup["cumple_5pct"] == "Sí").all())
+    sup = sup.drop(columns="clave").assign(prueba="Riesgos proporcionales (Schoenfeld)")
+    if cumple_ph:
+        return ModeloM3(tabla_cox(cph, mapa), "Cox", sup, True, cph.concordance_index_)
+    tmod, tipo, aics, conc = ajustar_aft(X, mapa)
+    return ModeloM3(tmod, tipo, pd.concat([sup, aics], ignore_index=True), False, conc)
+
 
 def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     df, pob = construir_poblacion(d)
-    curvas = pd.concat([resumen_km(df, None).assign(variable="Total"),
-                        resumen_km(df, "modalidad_g").assign(variable="Modalidad"),
-                        resumen_km(df, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
-    curvas = curvas[["variable"] + [c for c in curvas.columns if c != "variable"]]
-    plazo = pd.concat([cumplimiento_plazo(df, d.fecha_corte, None).assign(variable="Total"),
-                       cumplimiento_plazo(df, d.fecha_corte, "modalidad_g").assign(variable="Modalidad"),
-                       cumplimiento_plazo(df, d.fecha_corte, "unidad").assign(variable="Sede o facultad")],
-                      ignore_index=True)
-    plazo = plazo[["variable"] + [c for c in plazo.columns if c != "variable"]]
-    lr = logrank(df, {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "valor_g": "Valor del proyecto",
-                      "duracion_g": "Duración de la ejecución", "origen_g": "Origen de la propuesta"})
-
-    variables = [v for v in ["modalidad_g", "unidad", "valor_g", "duracion_g", "origen_g", "anio_fin"]
-                 if df[v].nunique() > 1]
-    # Paso 1: Cox, para verificar riesgos proporcionales
-    cph, X, mapa, sup = ajustar_cox(df, variables)
-    cumple_ph = (sup["cumple_5pct"] == "Sí").all()
-    sup = sup.drop(columns="clave").assign(prueba="Riesgos proporcionales (Schoenfeld)")
-    # Paso 2: si no se cumple, modelo AFT con la distribución de menor AIC
-    if cumple_ph:
-        tmod, tipo, aics, conc = tabla_cox(cph, mapa), "Cox", None, cph.concordance_index_
-    else:
-        tmod, tipo, aics, conc = ajustar_aft(X, mapa)
-        sup = pd.concat([sup, aics], ignore_index=True)
-    figuras = _figuras(carpeta, df, tmod, tipo)
-    tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "logrank": lr, "supuestos": sup, "modelo": tmod}
-    lectura = _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc)
+    curvas = paso_curvas(df)
+    plazo = paso_plazo(df, d.fecha_corte)
+    lr = logrank(df, VARIABLES_LOGRANK)
+    m = paso_modelo(df)
+    figuras = _figuras(carpeta, df, m.tabla, m.tipo)
+    tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "logrank": lr,
+              "supuestos": m.supuestos, "modelo": m.tabla}
+    lectura = _lectura(d, pob, curvas, plazo, lr, m.tabla, m.supuestos, m.tipo, m.cumple_ph, m.concordancia)
     return Resultado(tablas, figuras, lectura)
 
 

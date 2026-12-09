@@ -23,6 +23,7 @@ completo = [
     "networkx>=3.2",
     "plotly>=5.20",
     "matplotlib>=3.8",
+    "ipykernel>=6.29",  # ejecutar los cuadernos por celdas en VS Code
 ]
 dev = ["pytest>=8"]
 

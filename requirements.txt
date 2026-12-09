@@ -8,4 +8,5 @@ scikit-learn>=1.4
 networkx>=3.2
 plotly>=5.20
 matplotlib>=3.8
+ipykernel>=6.29
 pytest>=8
