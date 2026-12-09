@@ -13,9 +13,12 @@ Métodos
 2. Clientes: tipo de entidad y concentración del valor entre entidades: curva de Lorenz,
    coeficiente de Gini (IC por bootstrap), índice de Herfindahl-Hirschman (HHI) y número de
    entidades que suman el 80 % del valor. Recurrencia: entidades que contratan más de una vez.
-3. Especialización: tabla facultad x segmento UNSPSC (RUP). Prueba chi-cuadrado de independencia,
-   V de Cramér, residuos ajustados (qué combinación está por encima de lo esperado) y análisis de
-   correspondencias simple, que resume la tabla en un mapa de dos dimensiones.
+3. Especialización: tabla facultad x segmento UNSPSC (RUP), con UN segmento por contrato (el que
+   más clases UNSPSC tiene en ese contrato) para que cada contrato cuente una sola vez, como exige la
+   independencia de la prueba. Chi-cuadrado de independencia (p-valor por Monte Carlo cuando hay
+   frecuencias esperadas bajas), V de Cramér, residuos ajustados de Haberman con umbral de
+   Bonferroni (son muchas celdas a la vez) y análisis de correspondencias simple (Greenacre, 2017),
+   que resume la tabla en un mapa de dos dimensiones.
 4. Directores: concentración de proyectos y valor, y diversidad (modalidades y tipos de entidad).
 """
 
@@ -34,7 +37,9 @@ from .integracion import DatosIntegrados
 from .m4_indicadores import codificar_directores
 
 INICIO = pd.Timestamp("2018-01-01")
-SMMLV = {2013: 589500, 2014: 616000, 2015: 644650, 2016: 689455, 2017: 737717, 2018: 781242, 2019: 828116,
+# Salario mínimo mensual legal vigente por año (decretos del Ministerio del Trabajo; 2015: Decreto
+# 2731 de 2014; 2026: Decreto 1469 de 2025 y Decreto 0159 de 2026, transitorio, mismo valor).
+SMMLV = {2013: 589500, 2014: 616000, 2015: 644350, 2016: 689455, 2017: 737717, 2018: 781242, 2019: 828116,
          2020: 877803, 2021: 908526, 2022: 1000000, 2023: 1160000, 2024: 1300000, 2025: 1423500, 2026: 1750905}
 MIN_FILA_CA = 30         # contratos mínimos para que una unidad defina los ejes (nacional)
 MIN_FILA_CA_SEDE = 10    # lo mismo con una sola sede; las demás unidades entran como suplementarias
@@ -72,6 +77,7 @@ def nombre_unidad(texto: str) -> str:
     """'FACULTAD DE CIENCIAS HUMANAS Y ECONÓMICAS' -> 'Facultad de Ciencias Humanas y Económicas'."""
     if not isinstance(texto, str) or not texto.strip():
         return "Nivel de sede (sin facultad)"
+    texto = texto.replace("¿", "").replace("\ufffd", "")   # caracteres perdidos en la exportación
     pal = texto.strip().title().split(" ")
     return " ".join(p.lower() if i and p in MINUSCULAS else p for i, p in enumerate(pal))
 
@@ -81,7 +87,8 @@ DESCRIPCIONES = {
     "clientes": "Valor y proyectos por tipo de entidad contratante y tipo de servicio.",
     "concentracion": "Concentración del valor entre entidades y directores: Gini (IC 95 %), HHI y cuántos suman el 80 %.",
     "entidades_principales": "Las 20 entidades de mayor valor: proyectos, valor, facultades y servicios.",
-    "especializacion": "Facultad x segmento UNSPSC (RUP): prueba chi-cuadrado y combinaciones por encima de lo esperado.",
+    "especializacion": ("Facultad x segmento UNSPSC principal (RUP, un segmento por contrato): prueba chi-cuadrado "
+                        "(con p de Monte Carlo) y combinaciones por encima de lo esperado (residuo ajustado, Bonferroni)."),
     "correspondencias": "Análisis de correspondencias: inercia por dimensión y coordenadas de facultades y segmentos.",
     "directores_principales": "Los 20 directores de mayor valor (código): proyectos, modalidades, entidades y valor.",
 }
@@ -117,7 +124,7 @@ def tipo_entidad(orden: pd.Series, tipologia: pd.Series) -> pd.Series:
 
 
 def paso_bases(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Proyectos Hermes establecidos desde 2018 y contratos RUP (uno por contrato-segmento)."""
+    """Proyectos Hermes establecidos desde 2018 y contratos RUP (una fila por contrato, con su segmento principal)."""
     h = d.proyectos[d.proyectos["establecido"].fillna(False) & (d.proyectos["fecha_inicio"] >= INICIO)].copy()
     anio = h["fecha_inicio"].dt.year
     v = h["valor_proyecto"].where(h["valor_proyecto"] > 1)
@@ -134,7 +141,13 @@ def paso_bases(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
             r = r[r["sede"] == d.sede]
         fac = r["facultad"].map(nombre_unidad)
         r["unidad"] = fac if d.sede is not None else r["sede"].fillna("Sin sede") + " - " + fac
-        r = r.dropna(subset=["segmento"]).drop_duplicates(["id_contrato", "segmento"])
+        r = r.dropna(subset=["segmento"])
+        # Un segmento por contrato: el que tiene más filas UNSPSC en el contrato (empate: orden alfabético).
+        # Así cada contrato es una sola observación en la tabla de contingencia (independencia).
+        cuenta = r.groupby(["id_contrato", "segmento"]).size().rename("_k").reset_index()
+        principal = (cuenta.sort_values(["id_contrato", "_k", "segmento"], ascending=[True, False, True])
+                     .drop_duplicates("id_contrato")[["id_contrato", "segmento"]])
+        r = r.drop_duplicates("id_contrato").drop(columns="segmento").merge(principal, on="id_contrato")
     return h, r
 
 
@@ -183,7 +196,10 @@ def concentracion(valores: pd.Series, nombre: str, b: int = 1000) -> dict:
     return {"conjunto": nombre, "cantidad": len(x), "gini": round(gini(x), 3),
             "gini_IC95": f"{np.percentile(boot, 2.5):.3f} a {np.percentile(boot, 97.5):.3f}",
             "HHI": round(hhi, 0),
-            "lectura_HHI": "no concentrado" if hhi < 1500 else ("moderado" if hhi <= 2500 else "alto"),
+            # Umbrales de las Merger Guidelines 2023 (DOJ y FTC, sec. 2.1): < 1.000 no concentrado,
+            # 1.000 a 1.800 moderado, > 1.800 alto. Es una convención de mercados que aquí se usa como
+            # referencia para la dependencia de clientes, no como prueba estadística.
+            "lectura_HHI": "no concentrado" if hhi < 1000 else ("moderado" if hhi <= 1800 else "alto"),
             "participacion_top10_%": round(cuota[:10].sum() * 100, 1),
             "cuantos_suman_80%": n80, "%_que_suman_80%": round(n80 / len(x) * 100, 1)}
 
@@ -244,12 +260,19 @@ def tabla_contingencia(r: pd.DataFrame, minimo: int = MIN_FILA_CA) -> tuple[pd.D
 
 
 def residuos_ajustados(t: pd.DataFrame) -> pd.DataFrame:
-    """(observado - esperado) / raíz(E (1 - fila/n)(1 - columna/n)). Mayor que 1,96: la combinación
-    es más frecuente de lo esperado si facultad y segmento fueran independientes."""
+    """Residuos ajustados de Haberman (1973): (observado - esperado) / raíz(E (1 - fila/n)(1 - columna/n)).
+    Bajo independencia siguen aproximadamente una N(0, 1). Como se miran todas las celdas a la vez,
+    el umbral se corrige por Bonferroni (umbral_bonferroni)."""
     n = t.values.sum()
     fr, fc = t.sum(axis=1).values[:, None] / n, t.sum(axis=0).values[None, :] / n
     e = fr * fc * n
     return pd.DataFrame((t.values - e) / np.sqrt(e * (1 - fr) * (1 - fc)), index=t.index, columns=t.columns)
+
+
+def umbral_bonferroni(celdas: int, alfa: float = 0.05) -> float:
+    """z para una prueba unilateral por celda con error global alfa: z_{1 - alfa / (2 k)}."""
+    from scipy import stats
+    return float(stats.norm.ppf(1 - alfa / (2 * celdas)))
 
 
 def correspondencias(t: pd.DataFrame, suplementarias: pd.DataFrame | None = None) -> dict:
@@ -290,7 +313,10 @@ def paso_especializacion(r: pd.DataFrame, minimo: int = MIN_FILA_CA):
     tab.columns = ["unidad", "segmento", "residuo_ajustado"]
     tab = tab.merge(largo, on=["unidad", "segmento"])
     tab["%_de_la_unidad"] = (tab["contratos"] / tab["unidad"].map(t.sum(axis=1)) * 100).round(1)
+    z_b = umbral_bonferroni(t.size)
+    tab["supera_bonferroni"] = np.where(tab["residuo_ajustado"] > z_b, "Sí", "No")
     tab = tab[(tab["residuo_ajustado"] > 1.96) & (tab["segmento"] != "Otros segmentos")]
+    tab.attrs["z_bonferroni"] = z_b
     tab = tab.sort_values(["unidad", "residuo_ajustado"], ascending=[True, False]).round({"residuo_ajustado": 1})
     ca = correspondencias(t, sup)
     return t, prueba, tab, ca
@@ -432,7 +458,11 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     tablas = {"portafolio": port, "clientes": cli, "concentracion": conc, "entidades_principales": top_ent}
     if ca is not None:
         prueba_t = pd.DataFrame([{"prueba": "Chi-cuadrado de independencia facultad x segmento UNSPSC",
+                                  "contratos": int(t.values.sum()),
                                   "chi2": round(prueba["chi2"], 1), "gl": prueba["gl"], "p_valor": prueba["p_valor"],
+                                  "%_celdas_esperado<5": round(prueba["pct_celdas_esperado_menor_5"], 0),
+                                  "p_valor_monte_carlo": prueba["p_valor_monte_carlo"],
+                                  "umbral_residuo_bonferroni": round(espec.attrs["z_bonferroni"], 2),
                                   "V_de_Cramer": round(prueba["v_cramer"], 3),
                                   "facultades": t.shape[0], "segmentos": t.shape[1]}])
         tablas["especializacion"] = (prueba_t, espec)
@@ -477,7 +507,8 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
 
 5. CONCENTRACIÓN (figura 2, hoja concentracion)
 - Gini mide la desigualdad (0 = todos aportan igual; 1 = uno solo aporta todo). Su IC se obtuvo
-  por bootstrap (1.000 remuestreos). HHI va de 0 a 10.000; menos de 1.500 es no concentrado.
+  por bootstrap de percentiles (1.000 remuestreos; Efron y Tibshirani, 1993). HHI va de 0 a 10.000;
+  menos de 1.000 es no concentrado y más de 1.800, alto (umbrales de las Merger Guidelines 2023).
 - Entidades: Gini = {ce['gini']:.2f} ({ce['gini_IC95']}); HHI = {ce['HHI']:.0f} ({ce['lectura_HHI']}).
   {ce['cuantos_suman_80%']} entidades ({ce['%_que_suman_80%']:.0f} %) suman el 80 % del valor; las 10 mayores, el {ce['participacion_top10_%']:.0f} %.
   {'Lectura: hay muchas entidades pero pocas concentran el valor; ninguna domina el mercado.' if ce['HHI'] < 1500 else 'Lectura: el valor depende de muy pocas entidades: riesgo de dependencia de clientes.'}
@@ -491,12 +522,15 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
 - Tabla de {t.shape[0]} unidades (con {minimo} o más contratos RUP) por {t.shape[1]} segmentos UNSPSC.
 """ + (f"""- {'Otra unidad' if len(ca['suplementarias']) == 1 else f"Otras {len(ca['suplementarias'])} unidades"} con menos contratos ({', '.join(f'{n} ({int(k)})' for n, k in ca['contratos_suplementarias'].items())})
   aparecen en el mapa como puntos suplementarios: se ubican según su perfil, pero no definen los ejes.
-""" if ca['suplementarias'] is not None else "") + f"""- Chi-cuadrado de independencia: chi2 = {prueba['chi2']:.0f}, gl = {prueba['gl']}, p = {prueba['p_valor']:.4f}.
-  {'Atención: más del 20 % de las celdas tiene frecuencia esperada menor que 5; el p-valor es aproximado.' if prueba['pct_celdas_esperado_menor_5'] > 20 else ''}
+""" if ca['suplementarias'] is not None else "") + f"""- Cada contrato cuenta una vez, con su segmento principal ({int(t.values.sum())} contratos en la tabla).
+- Chi-cuadrado de independencia: chi2 = {prueba['chi2']:.0f}, gl = {prueba['gl']}, p = {prueba['p_valor']:.4f}.
+  {f"El {prueba['pct_celdas_esperado_menor_5']:.0f} % de las celdas tiene frecuencia esperada menor que 5 (regla de Cochran: máximo 20 %), así que\n  se calculó también el p-valor por Monte Carlo (2.000 permutaciones): p = {prueba['p_valor_monte_carlo']:.4f}." if prueba['pct_celdas_esperado_menor_5'] > 20 else ''}
   {'El tipo de servicio depende de la facultad: cada una tiene un perfil propio.' if prueba['p_valor'] < 0.05 else 'No hay evidencia de que el servicio dependa de la facultad.'}
   V de Cramér = {prueba['v_cramer']:.2f} (fuerza de la asociación: 0 = ninguna, 1 = total).
 - Residuo ajustado > 1,96: la facultad contrata ese segmento más de lo que indicaría su tamaño
-  (es su especialidad). La hoja especializacion lista esas combinaciones.
+  (es su especialidad). Como se revisan {t.size} celdas a la vez, la conclusión firme exige superar el
+  umbral de Bonferroni ({espec.attrs['z_bonferroni']:.2f}); {int((espec['supera_bonferroni'] == 'Sí').sum())} de las {len(espec)} combinaciones listadas lo superan
+  (columna supera_bonferroni de la hoja especializacion).
 - El análisis de correspondencias resume la tabla en un mapa: las dos primeras dimensiones
   explican el {ca['pct'][0]:.0f} % y el {ca['pct'][1]:.0f} % de la inercia (la variación de la tabla). Facultades
   cercanas tienen perfiles parecidos; una facultad cerca de un segmento lo contrata más que el promedio.

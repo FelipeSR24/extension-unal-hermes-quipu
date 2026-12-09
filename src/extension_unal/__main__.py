@@ -57,9 +57,9 @@ def main(argv: list[str] | None = None) -> None:
     if "m0" in args.modulos:
         print("M0 integración y calidad...")
         cal = cfg.calidad
-        tablas, texto = m0_calidad.ejecutar(datos, confianza=cal.get("confianza", 0.95),
-                                            margen=cal.get("margen_error", 0.05), semilla=cfg.semilla)
         sub = carpeta / "M0_calidad"
+        tablas, texto = m0_calidad.ejecutar(datos, confianza=cal.get("confianza", 0.95),
+                                            margen=cal.get("margen_error", 0.05), semilla=cfg.semilla, carpeta=sub)
         escribir_excel(tablas, sub / "M0_calidad.xlsx", "M0 Integración y calidad - " + titulo,
                        m0_calidad.DESCRIPCIONES)
         escribir_texto(texto, sub / "M0_lectura.txt")

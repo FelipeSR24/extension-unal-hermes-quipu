@@ -104,6 +104,18 @@ def transformar(y, lam):
     return y
 
 
+def media_original(m, v, lam):
+    """Pronóstico puntual en la escala original corregido por sesgo: al deshacer una transformación,
+    la media pronosticada transformada da la mediana, no la media (Hyndman y Athanasopoulos, 2021,
+    sec. 5.6). Raíz: E[y] = m^2 + v; logaritmo: E[y] = exp(m + v / 2)."""
+    m, v = np.asarray(m, float), np.asarray(v, float)
+    if lam == 0:
+        return np.exp(m + v / 2)
+    if lam == 0.5:
+        return np.clip(m, 0, None) ** 2 + v
+    return m
+
+
 def invertir(z, lam):
     z = np.asarray(z, dtype=float)
     if lam == 0:
@@ -150,9 +162,15 @@ def _aicc(res) -> float:
     return res.aic + 2 * k * (k + 1) / max(n - k - 1, 1)
 
 
+def _gl_arma(res) -> int:
+    """Parámetros ARMA estimados (p + q + P + Q): los grados de libertad que la prueba de Ljung-Box
+    debe restar en los residuos de un modelo ajustado (Ljung y Box, 1978)."""
+    return sum(1 for n in res.model.param_names if n.startswith(("ar.", "ma.")))
+
+
 def _ljung(res, s) -> float:
     r = res.resid[res.loglikelihood_burn:]
-    return float(acorr_ljungbox(r, lags=[2 * s], return_df=True)["lb_pvalue"].iloc[0])
+    return float(acorr_ljungbox(r, lags=[2 * s], model_df=_gl_arma(res), return_df=True)["lb_pvalue"].iloc[0])
 
 
 def errores(real, pron) -> dict:
@@ -441,8 +459,9 @@ def paso_validacion(sr: Serie, desc: Descripcion, ident: Identificacion) -> Vali
     y, s, z, lam, ent, eleg, X = sr.y, sr.s, desc.z, desc.lam, ident.ent, ident.eleg, ident.X
     h = s
     res_ent = _ajustar(z[ent].values, X[ent], eleg["orden"], eleg["estacional"])
-    val_z = res_ent.get_forecast(h, exog=X[~ent]).predicted_mean
-    val = pd.DataFrame({"observado": y[~ent].values, "pronostico_validacion": invertir(val_z, lam)},
+    fv = res_ent.get_forecast(h, exog=X[~ent])
+    val = pd.DataFrame({"observado": y[~ent].values,
+                        "pronostico_validacion": media_original(fv.predicted_mean, fv.var_pred_mean, lam)},
                        index=y.index[~ent])
     ingenuo = y.iloc[-2 * h:-h].values
     try:
@@ -467,7 +486,7 @@ def paso_modelo_final(sr: Serie, desc: Descripcion, ident: Identificacion) -> Mo
     s, z, lam, eleg, X = sr.s, desc.z, desc.lam, ident.eleg, ident.X
     res = _ajustar(z.values, X, eleg["orden"], eleg["estacional"], robusto=True)
     r = res.resid[res.loglikelihood_burn:]
-    lb = acorr_ljungbox(r, lags=[s, 2 * s], return_df=True)
+    lb = acorr_ljungbox(r, lags=[s, 2 * s], model_df=_gl_arma(res), return_df=True)
     jb = stats.jarque_bera(r)
     arch = het_arch(r, nlags=min(s, len(r) // 4))
     diagnostico = pd.DataFrame([
@@ -503,7 +522,8 @@ def paso_pronostico(sr: Serie, desc: Descripcion, ident: Identificacion, final: 
     fc = final.res.get_forecast(s, exog=Xf)
     m = fc.predicted_mean
     i95, i80 = np.asarray(fc.conf_int(alpha=0.05)), np.asarray(fc.conf_int(alpha=0.20))
-    return pd.DataFrame({"pronostico": invertir(m, lam), "li_80": invertir(i80[:, 0], lam),
+    # Punto: media corregida por sesgo; intervalos: cuantiles transformados de vuelta (siguen valiendo)
+    return pd.DataFrame({"pronostico": media_original(m, fc.var_pred_mean, lam), "li_80": invertir(i80[:, 0], lam),
                          "ls_80": invertir(i80[:, 1], lam), "li_95": invertir(i95[:, 0], lam),
                          "ls_95": invertir(i95[:, 1], lam)}, index=futuro).clip(lower=0)
 
@@ -638,4 +658,6 @@ Se siguió el ciclo de Box-Jenkins: proponer, estimar, diagnosticar y corregir.
 6. PRONÓSTICO (figura 5 y hoja "pronostico")
 - Próximos {s} {unidades}: {pron['pronostico'].sum():.0f} proyectos, frente a {y.iloc[-s:].sum():.0f} en los últimos {s} observados.
 - Los intervalos de 80 % y 95 % expresan la incertidumbre; son asimétricos por la transformación.
+  El pronóstico puntual se corrigió por el sesgo de deshacer la transformación (media, no mediana).
+- La prueba de Ljung-Box descuenta los parámetros ARMA estimados de sus grados de libertad.
 """

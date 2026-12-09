@@ -51,7 +51,8 @@ DESCRIPCIONES = {
     "semaforo": "Categoría del semáforo PIMRE (escala de liquidación Quipu) en la que terminan liquidándose los proyectos (Kaplan-Meier).",
     "plazo": "Por grupo: proporción liquidada dentro del plazo normativo entre proyectos cuyo plazo ya venció (IC 95 %).",
     "logrank": "Pruebas log-rank: ¿las curvas de liquidación son iguales entre grupos?",
-    "supuestos": "Prueba de riesgos proporcionales del modelo de Cox (residuos de Schoenfeld) y comparación de distribuciones AFT por AIC.",
+    "supuestos": ("Prueba de riesgos proporcionales del modelo de Cox (residuos de Schoenfeld), comparación de "
+                  "distribuciones AFT por AIC y pendiente de los residuos de Cox-Snell (1 = buen ajuste)."),
     "modelo": "Modelo multivariable: razones de tiempo (TR > 1 = tarda más que la referencia), IC 95 % y p-valor.",
 }
 
@@ -83,6 +84,15 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     h = h[h["fecha_fin_ejecucion"] >= INICIO_COHORTE]
     pasos.append((f"Fin de ejecución desde {INICIO_COHORTE.date()}", len(h)))
     fin = h["fecha_fin_ejecucion"]
+    # Liquidado sin FECHA FIN PROCESO LIQUIDACION: se usa FECHA RESOLUCION LIQUIDACION; si tampoco
+    # hay, se excluye (el evento ocurrió pero no se sabe cuándo; tratarlo como censurado lo sesgaría)
+    liq = h["subestado"] == "Liquidado"
+    h["fecha_liquidacion"] = h["fecha_liquidacion"].where(~liq | h["fecha_liquidacion"].notna(),
+                                                          h["fecha_resolucion_liquidacion"])
+    sin_fecha = liq & h["fecha_liquidacion"].isna()
+    h = h[~sin_fecha]
+    pasos.append(("Liquidados con fecha de liquidación conocida", len(h)))
+    fin = h["fecha_fin_ejecucion"]
     h["evento"] = ((h["subestado"] == "Liquidado") & h["fecha_liquidacion"].notna()).astype(int)
     h["dias"] = np.where(h["evento"] == 1, (h["fecha_liquidacion"] - fin).dt.days, (corte - fin).dt.days)
     inconsistentes = (h["dias"] < 0).sum()
@@ -102,11 +112,14 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     h["valor_g"] = pd.cut(v, [-np.inf, *cortes_v, np.inf],
                           labels=["Q1 (menor valor)", "Q2", "Q3", "Q4 (mayor valor)"]).astype(object).fillna("Sin dato")
     meses = (fin - h["fecha_inicio"]).dt.days / DIAS_MES
+    meses = meses.where(meses >= 0)          # fin anterior al inicio: error de registro -> "Sin dato"
     h["duracion_g"] = pd.cut(meses, [-np.inf, 3, 6, 12, np.inf],
                              labels=["Hasta 3 meses", "3 a 6 meses", "6 a 12 meses", "Más de 12 meses"]).astype(object).fillna("Sin dato")
     org = h["origen_propuesta"].fillna("Sin dato")
     h["origen_g"] = _agrupar(org, MIN_GRUPO, "Otros orígenes")
     h["anio_fin"] = fin.dt.year - ANIO_REFERENCIA
+    h["anio_g"] = fin.dt.year.astype(int).astype(str)
+    h["plazo_g"] = np.where(h["plazo_dias"] <= 90, "60 días (sin entidad contratante)", "6 meses (con entidad)")
     pob = pd.DataFrame(pasos, columns=["paso", "proyectos"])
     pob.loc[len(pob)] = ["Liquidados (evento)", int(h["evento"].sum())]
     pob.loc[len(pob)] = ["No liquidados al corte (censurados)", int((h["evento"] == 0).sum())]
@@ -164,10 +177,12 @@ def logrank(df: pd.DataFrame, variables: dict[str, str]) -> pd.DataFrame:
 # ----------------------------------------------------------------------------
 
 REFERENCIAS = {"modalidad_g": "Educación continua", "unidad": None, "valor_g": "Q1 (menor valor)",
-               "duracion_g": "Hasta 3 meses", "origen_g": None}
+               "duracion_g": "Hasta 3 meses", "origen_g": None, "plazo_g": "6 meses (con entidad)",
+               "anio_g": "2018"}
 NOMBRES = {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "valor_g": "Valor del proyecto",
            "duracion_g": "Duración de la ejecución", "origen_g": "Origen de la propuesta",
-           "anio_fin": "Año de fin (por cada año más reciente)"}
+           "anio_fin": "Año de fin (por cada año más reciente)",
+           "plazo_g": "Plazo normativo", "anio_g": "Año de fin de la ejecución"}
 
 
 def _diseno(df: pd.DataFrame, variables: list[str]) -> tuple[pd.DataFrame, dict]:
@@ -220,6 +235,31 @@ def tabla_cox(cph, mapa) -> pd.DataFrame:
     return t
 
 
+def cox_snell(modelo, datos: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Residuos de Cox-Snell r_i = H(t_i | x_i) = -log S(t_i | x_i) (Collett, 2015, sec. 7.2;
+    Klein y Moeschberger, 2003, sec. 11.2). Si el modelo (distribución y efectos) es correcto, los r_i
+    son una muestra censurada de una exponencial de media 1: su riesgo acumulado de Nelson-Aalen
+    sigue la recta de pendiente 1. Devuelve (r, evento)."""
+    t = datos["dias"].to_numpy(float)
+    grilla = np.unique(np.quantile(t, np.linspace(0, 1, 400)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        H = np.asarray(modelo.predict_cumulative_hazard(datos.drop(columns=["dias", "evento"]), times=grilla)).T
+    r = np.array([np.interp(t[i], grilla, H[i]) for i in range(len(t))])
+    return r, datos["evento"].to_numpy(int)
+
+
+def pendiente_cox_snell(r: np.ndarray, e: np.ndarray) -> float:
+    """Pendiente (por el origen) del riesgo acumulado de Nelson-Aalen de los residuos frente a r,
+    hasta el percentil 95 de r: 1 = ajuste perfecto; > 1 el modelo subestima el riesgo; < 1 lo sobreestima."""
+    from lifelines import NelsonAalenFitter
+    na = NelsonAalenFitter().fit(r, e)
+    x = na.cumulative_hazard_.index.to_numpy()
+    y = na.cumulative_hazard_.iloc[:, 0].to_numpy()
+    m = (x > 0) & (x <= np.quantile(r, 0.95))
+    return float((x[m] @ y[m]) / (x[m] @ x[m]))
+
+
 def ajustar_aft(X: pd.DataFrame, mapa: dict):
     """Ajusta AFT Weibull, log-normal y log-logístico; elige el de menor AIC.
     Devuelve la tabla de razones de tiempo, el nombre, la comparación de AIC y la concordancia."""
@@ -235,8 +275,11 @@ def ajustar_aft(X: pd.DataFrame, mapa: dict):
                 ajustes[nombre] = (clase().fit(datos, duration_col="dias", event_col="evento"), loc)
         except Exception:
             continue
+    residuos = {n: cox_snell(m, datos) for n, (m, _) in ajustes.items()}
     aics = pd.DataFrame([{"variable": f"AFT {n}", "prueba": "AIC (menor es mejor)", "p_valor_min": np.nan,
-                          "cumple_5pct": "", "AIC": m.AIC_} for n, (m, _) in ajustes.items()]).sort_values("AIC")
+                          "cumple_5pct": "", "AIC": m.AIC_,
+                          "pendiente_cox_snell": round(pendiente_cox_snell(*residuos[n]), 3)}
+                         for n, (m, _) in ajustes.items()]).sort_values("AIC")
     mejor = aics.iloc[0]["variable"].replace("AFT ", "")
     aics["cumple_5pct"] = np.where(aics["variable"] == f"AFT {mejor}", "Elegido", "")
     m, loc = ajustes[mejor]
@@ -249,6 +292,7 @@ def ajustar_aft(X: pd.DataFrame, mapa: dict):
                             np.where(t["razon_de_tiempo"] > 1, "Tarda más", "Tarda menos"))
     orden = {n: i for i, n in enumerate(NOMBRES.values())}
     t = t.sort_values(["variable", "categoria"], key=lambda c: c.map(orden) if c.name == "variable" else c)
+    t.attrs["cox_snell"] = residuos
     return t.reset_index(drop=True), f"AFT {mejor}", aics, m.concordance_index_
 
 
@@ -322,6 +366,30 @@ def fig_modelo(tmod: pd.DataFrame, tipo: str):
     return fig
 
 
+def fig_cox_snell(residuos: dict, elegido: str):
+    """Riesgo acumulado de Nelson-Aalen de los residuos de Cox-Snell de cada distribución AFT.
+    Cuanto más cerca de la diagonal, mejor describe la distribución los tiempos observados."""
+    from lifelines import NelsonAalenFitter
+    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    fig, ax = plt.subplots(figsize=(5.6, 4.4))
+    tope = 0
+    for nombre, (r, e) in residuos.items():
+        na = NelsonAalenFitter().fit(r, e)
+        x, y = na.cumulative_hazard_.index.to_numpy(), na.cumulative_hazard_.iloc[:, 0].to_numpy()
+        lim = np.quantile(r, 0.99)
+        k = x <= lim
+        tope = max(tope, lim)
+        ax.step(x[k], y[k], where="post", lw=2.0 if f"AFT {nombre}" == elegido else 1.1,
+                label=nombre + (" (elegida)" if f"AFT {nombre}" == elegido else ""))
+    ax.plot([0, tope], [0, tope], color="k", ls="--", lw=0.8, label="Ajuste perfecto (pendiente 1)")
+    ax.set_xlabel("Residuo de Cox-Snell r")
+    ax.set_ylabel("Riesgo acumulado de Nelson-Aalen de r")
+    ax.set_title("Bondad de ajuste del modelo AFT (residuos de Cox-Snell)", fontsize=9)
+    ax.grid(alpha=0.3); ax.legend(frameon=False, fontsize=7.5)
+    fig.tight_layout()
+    return fig
+
+
 def _guardar(fig, ruta: Path) -> Path:
     fig.savefig(ruta)
     plt.close(fig)
@@ -337,6 +405,8 @@ def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
         nombre = f"{i}_liquidacion_{'total' if grupo is None else grupo}.png"
         rutas.append(_guardar(fig_curvas(df, grupo, titulo), carpeta / nombre))
     rutas.append(_guardar(fig_modelo(tmod, tipo), carpeta / "4_modelo_factores.png"))
+    if "cox_snell" in tmod.attrs:
+        rutas.append(_guardar(fig_cox_snell(tmod.attrs["cox_snell"], tipo), carpeta / "5_diagnostico_cox_snell.png"))
     return rutas
 
 
@@ -455,6 +525,16 @@ def _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc, sem=No
             "  Weibull, log-normal y log-logístico), que no necesita ese supuesto.\n"
             "  TR (razón de tiempo) = cuántas veces tarda el grupo frente a la referencia, con los demás\n"
             "  factores constantes. TR = 1,40 significa que tarda 40 % más; TR = 0,60, que tarda 40 % menos.")
+        aic = sup[sup["prueba"].str.startswith("AIC")]
+        if "pendiente_cox_snell" in aic:
+            el = aic[aic["cumple_5pct"] == "Elegido"].iloc[0]
+            explicacion_modelo += (
+                "\n- Supuesto del AFT: que la distribución elegida describa bien los tiempos. Se verifica con los\n"
+                "  residuos de Cox-Snell (figura 5): si el modelo es correcto, su riesgo acumulado sigue la recta\n"
+                f"  de pendiente 1. Pendiente de la distribución elegida: {el['pendiente_cox_snell']:.2f} ("
+                + ", ".join(f"{v.replace('AFT ', '')} {p_:.2f}" for v, p_ in zip(aic['variable'], aic['pendiente_cox_snell']))
+                + ").\n  " + ("El ajuste es aceptable." if abs(el['pendiente_cox_snell'] - 1) <= 0.1 else
+                              "Hay desajuste: leer las razones de tiempo como efectos promedio aproximados."))
     return f"""M3 SUPERVIVENCIA - LECTURA DE RESULTADOS
 Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 

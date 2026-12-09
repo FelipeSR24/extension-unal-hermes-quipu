@@ -92,7 +92,7 @@ def test_m3_corre(nacional, tmp_path):
     # Eventos + censurados = población analizada
     assert pob["Liquidados (evento)"] + pob["No liquidados al corte (censurados)"] == \
         pob["Sin fechas inconsistentes (liquidación antes del fin)"]
-    assert len(r.figuras) == 4
+    assert len(r.figuras) == (5 if "cox_snell" in r.tablas["modelo"].attrs else 4)   # + Cox-Snell si es AFT
 
 
 def test_etapa_ciclo_vida():
@@ -244,3 +244,37 @@ def test_semaforo_igual_a_la_matriz():
              (6.8, "2. ALERTA MEDIA"), (5.9, "1. ALERTA BAJA"), (9.7, "2. ALERTA MEDIA"), (14.8, "3. ALERTA MEDIA ALTA"),
              (-3.0, "0. NO VENCIDO"), (6.0, "1. ALERTA BAJA"), (25.0, "4. ALERTA ALTA"), (None, "6. N/A")]
     assert categoria(pd.Series([m for m, _ in pares])).tolist() == [c for _, c in pares]
+
+def test_poisson_binomial_y_embudo_exacto():
+    import numpy as np
+    import pandas as pd
+    from scipy import stats
+    from extension_unal.estadistica import embudo, limites_embudo_exactos, poisson_binomial
+    # Con probabilidades iguales es una binomial
+    f = poisson_binomial([0.1] * 10)
+    assert abs(f.sum() - 1) < 1e-12 and np.allclose(f, stats.binom.pmf(range(11), 10, 0.1))
+    # Un actor con 0 de 40 éxitos cuando se esperaban 8 es peor de lo esperado
+    df = pd.DataFrame({"actor": ["A"] * 40 + ["B"] * 200, "y": [0] * 40 + [1] * 48 + [0] * 152, "p": 0.2})
+    t, _ = embudo(df, "actor", "y", "p", n_min=10)
+    assert t.set_index("actor").loc["A", "clasificacion"].startswith("Peor")
+    li, ls = limites_embudo_exactos(0.1, np.array([10, 100, 1000]), 0.95)
+    assert (li <= 0.1).all() and (ls >= 0.1).all() and ls[0] > ls[-1]
+
+
+def test_chi2_monte_carlo_y_hosmer_lemeshow():
+    import numpy as np
+    import pandas as pd
+    from extension_unal.estadistica import chi_cuadrado, hosmer_lemeshow
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame({"a": rng.choice(list("abcdefgh"), 60), "b": rng.choice(list("xy"), 60, p=[0.9, 0.1])})
+    r = chi_cuadrado(df, "a", "b")
+    assert r["pct_celdas_esperado_menor_5"] > 20 and 0 < r["p_valor_monte_carlo"] <= 1
+    p = rng.uniform(0.05, 0.95, 2000)
+    hl = hosmer_lemeshow(rng.binomial(1, p), p)
+    assert hl["gl"] == 8 and hl["p_valor"] > 0.001     # modelo correcto: no debe rechazar con fuerza
+
+
+def test_m1_un_segmento_por_contrato(nacional):
+    from extension_unal.m1_capacidades import paso_bases
+    _, r = paso_bases(nacional)
+    assert r["id_contrato"].is_unique

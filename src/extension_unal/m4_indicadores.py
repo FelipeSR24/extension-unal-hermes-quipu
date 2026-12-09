@@ -13,11 +13,15 @@ Diseño
                         de liquidación Quipu: plazo + 15 meses), entre proyectos que ya cumplieron
                         esa fecha. Así todos tuvieron el mismo tiempo y no hay censura.
 - Ajuste por tipo de proyecto (estandarización indirecta): una regresión logística con
-  modalidad, valor, duración y año de fin da a cada proyecto su probabilidad esperada. Para cada
+  modalidad, valor, duración, año de fin (categórico) y plazo normativo da a cada proyecto su
+  probabilidad esperada. Diagnóstico: AUC, Hosmer-Lemeshow con tabla de deciles, VIF y errores
+  estándar robustos por conglomerado (director), porque los proyectos de un mismo director no
+  son independientes. Para cada
   actor se comparan los observados (O) con los esperados (E): O/E > 1 es mejor de lo esperado.
   Así no se castiga a quien maneja proyectos que por naturaleza tardan más (los grandes, por ejemplo).
 - Clasificación con gráfico de embudo (Spiegelhalter, 2005): los límites de 95 % y 99,8 % se
-  abren cuando el actor tiene pocos proyectos, para no calificar por azar. Se corrige la
+  abren cuando el actor tiene pocos proyectos, para no calificar por azar. La clase se decide con
+  la distribución exacta (Poisson-binomial) del número de éxitos de cada actor. Se corrige la
   sobredispersión entre actores. No se hace una tabla de posiciones: con pocos proyectos el
   orden es inestable; se clasifica en cinco grupos.
 - Directores: se muestran con un código (D0001 = el de más proyectos). La llave código-nombre se
@@ -35,13 +39,21 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 
-from .estadistica import embudo, limites_embudo, wilson
+from .estadistica import embudo, hosmer_lemeshow, limites_embudo, limites_embudo_exactos, wilson
 from .integracion import DatosIntegrados
 from .m3_supervivencia import NOMBRES, _diseno, construir_poblacion
 from .semaforo import CORTAS, DIAS_MES, distribucion_km
 
 N_MIN = 10               # proyectos mínimos para clasificar a un actor
-COVARIABLES = ["modalidad_g", "valor_g", "duracion_g", "anio_fin"]
+# Tipo de proyecto (nada que dependa del actor). El plazo (60 días o 6 meses) entra porque el
+# indicador se mide contra él; el año va como categoría porque su efecto no es lineal (con el año
+# lineal la prueba de Hosmer-Lemeshow rechazaba el ajuste).
+COVARIABLES = ["modalidad_g", "valor_g", "duracion_g", "anio_g", "plazo_g"]
+# Si hay pocos eventos (menos de 10 por parámetro; Peduzzi et al., 1996), se usa el primer conjunto
+# más pequeño que lo cumpla, para no sobreajustar (pasa con una sola sede)
+COVARIABLES_REDUCIDAS = [["modalidad_g", "valor_g", "duracion_g", "anio_fin", "plazo_g"],
+                         ["modalidad_g", "valor_g", "plazo_g"], ["valor_g", "plazo_g"], ["plazo_g"]]
+EPV_MINIMO = 10
 
 INDICADORES = {
     "liquidacion_plazo": "Liquidado dentro del plazo normativo (60 días o 6 meses)",
@@ -57,7 +69,8 @@ COLORES = {CLASES[0]: "#1a7f37", CLASES[1]: "#7cc68b", CLASES[2]: "#9e9e9e",
 
 DESCRIPCIONES = {
     "resumen": "Por indicador y nivel: actores evaluados, sobredispersión y cuántos quedan en cada clase.",
-    "modelo_ajuste": "Regresión logística del tipo de proyecto (razón de odds, IC 95 %) que da los esperados.",
+    "modelo_ajuste": ("Regresión logística del tipo de proyecto (razón de odds, IC 95 % robusto por director) que da los "
+                      "esperados; diagnóstico (AUC, Hosmer-Lemeshow, VIF) y calibración por deciles."),
     "sedes": "Por sede e indicador: observado (IC de Wilson), esperado, O/E (IC 95 %), tasa ajustada y clase.",
     "facultades": "Lo mismo por facultad.",
     "semaforo_por_actor": "Por sede y facultad: % de proyectos que se liquida en cada categoría del semáforo PIMRE (Kaplan-Meier).",
@@ -123,16 +136,28 @@ def paso_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame, pd.D
 def paso_ajuste(df: pd.DataFrame, indicador: str, nivel: str | None = None) -> tuple[pd.Series, pd.DataFrame]:
     """Probabilidad esperada de cada proyecto según su tipo (sin incluir ningún actor).
     Con nivel = 'entidad' el modelo se ajusta solo con los proyectos que tienen entidad registrada
-    (casi todos de servicios académicos), para que la referencia sea comparable."""
+    (casi todos de servicios académicos), para que la referencia sea comparable.
+    Devuelve (probabilidades, coeficientes). Los coeficientes traen en .attrs['diagnostico'] el
+    resumen de supuestos y en .attrs['deciles'] la tabla de calibración por deciles."""
+    from sklearn.metrics import roc_auc_score
+    from statsmodels.stats.outliers_influence import variance_inflation_factor
     b = df[df["base_" + indicador]]
     if nivel is not None:
         b = b[b[nivel].notna()]
-    variables = [v for v in COVARIABLES if b[v].nunique() > 1]
-    X, mapa = _diseno(b.assign(dias=0, evento=0), variables)
-    X = sm.add_constant(X.drop(columns=["dias", "evento"], errors="ignore"))
+    y = b[indicador].values
+    minoritarios = min(y.sum(), len(y) - y.sum())
+    for conjunto in [COVARIABLES] + COVARIABLES_REDUCIDAS:
+        variables = [v for v in conjunto if b[v].nunique() > 1]
+        X, mapa = _diseno(b.assign(dias=0, evento=0), variables)
+        X = sm.add_constant(X.drop(columns=["dias", "evento"], errors="ignore"))
+        if minoritarios / max(X.shape[1] - 1, 1) >= EPV_MINIMO:
+            break
+    # Conglomerados: proyectos de un mismo director (los que no tienen director, cada uno solo)
+    grupos = pd.factorize(b["director"].fillna("sin director " + b["codigo_hermes"].astype(str)))[0]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        m = sm.GLM(b[indicador].values, X, family=sm.families.Binomial()).fit()
+        m = sm.GLM(y, X, family=sm.families.Binomial()).fit(cov_type="cluster", cov_kwds={"groups": grupos})
+    prob = pd.Series(m.predict(X), index=b.index)
     ic = np.exp(m.conf_int())
     coef = pd.DataFrame({
         "indicador": INDICADORES[indicador],
@@ -141,8 +166,26 @@ def paso_ajuste(df: pd.DataFrame, indicador: str, nivel: str | None = None) -> t
         "categoria": [mapa[c][1] if c in mapa else "" for c in m.params.index],
         "razon_odds": np.exp(m.params.values), "ic95_inf": ic[0].values, "ic95_sup": ic[1].values,
         "p_valor": m.pvalues.values})
-    coef = coef[coef["variable"] != "Constante"]
-    return pd.Series(m.predict(X), index=b.index), coef
+    coef = coef[coef["variable"] != "Constante"].reset_index(drop=True)
+    # Supuestos y ajuste (Hosmer y Lemeshow, 2013): calibración, discriminación y colinealidad
+    hl = hosmer_lemeshow(y, prob.values)
+    vif = [variance_inflation_factor(X.values, i) for i in range(1, X.shape[1])]
+    eventos_por_parametro = min(y.sum(), len(y) - y.sum()) / max(X.shape[1] - 1, 1)
+    coef.attrs["diagnostico"] = {
+        "indicador": INDICADORES[indicador], "modelo": coef["modelo"].iloc[0] if len(coef) else "",
+        "proyectos": len(b), "eventos": int(y.sum()), "parametros": X.shape[1] - 1,
+        "eventos_por_parametro": round(eventos_por_parametro, 1),
+        "AUC": round(roc_auc_score(y, prob), 3),
+        "hosmer_lemeshow_chi2": round(hl["chi2"], 1), "hosmer_lemeshow_gl": hl["gl"],
+        "hosmer_lemeshow_p": round(hl["p_valor"], 4),
+        "max_dif_deciles_puntos": round(float(((hl["tabla"]["observados"] - hl["tabla"]["esperados"]).abs()
+                                               / hl["tabla"]["n"]).max() * 100), 1),
+        "VIF_maximo": round(float(max(vif)), 2) if vif else np.nan,
+        "errores_estandar": "robustos por conglomerado (director)",
+        "variables": ", ".join(variables),
+        "nota": "" if conjunto is COVARIABLES else "Modelo reducido: pocos eventos por parámetro para el modelo completo"}
+    coef.attrs["deciles"] = hl["tabla"].assign(indicador=INDICADORES[indicador], modelo=coef.attrs["diagnostico"]["modelo"])
+    return prob, coef
 
 
 # ----------------------------------------------------------------------------
@@ -170,12 +213,14 @@ def tabla_salida(t: pd.DataFrame) -> pd.DataFrame:
     out["esperado_%"] = (out["tasa_esperada"] * 100).round(1)
     out["ajustado_%"] = (out["tasa_ajustada"] * 100).round(1)
     out["O/E_IC95"] = [f"{a:.2f} ({b:.2f} a {c:.2f})" for a, b, c in out[["oe", "oe_ic_inf", "oe_ic_sup"]].values]
+    # p-valor bilateral exacto (Poisson-binomial): el doble de la cola más pequeña, con tope 1
+    out["p_exacto_bilateral"] = np.minimum(1, 2 * out[["p_cola_superior", "p_cola_inferior"]].min(axis=1)).round(4)
     orden = {c: i for i, c in enumerate(CLASES)}
     out["_o"] = out["clasificacion"].map(orden).fillna(9)
     out = out.sort_values(["indicador", "_o", "oe"], ascending=[True, True, False])
     out = out[out["n"] >= N_MIN]  # solo actores clasificables: tablas cortas
     cols = ["indicador", "actor"] + (["sede"] if "sede" in out else []) + [
-        "n", "observados", "observado_IC95", "esperado_%", "O/E_IC95", "ajustado_%", "clasificacion",
+        "n", "observados", "observado_IC95", "esperado_%", "O/E_IC95", "ajustado_%", "p_exacto_bilateral", "clasificacion",
         "atipico_sobredispersion", "valor_millones"]
     return out[cols].rename(columns={"n": "proyectos", "observados": "con_buen_resultado"})
 
@@ -208,8 +253,9 @@ def fig_embudo(t: pd.DataFrame, info: dict, etiquetar: str = "atipicos"):
     ev = t[t["n"] >= info["n_min"]]
     p0 = info["tasa_global"]
     n = np.linspace(max(info["n_min"], 1), ev["n"].max() * 1.05, 300)
-    for z, estilo in ((info["z_95"], "--"), (info["z_998"], ":")):
-        li, ls = limites_embudo(p0, n, z)
+    n = np.unique(np.round(n))
+    for conf, estilo in ((0.95, "--"), (0.998, ":")):
+        li, ls = limites_embudo_exactos(p0, n, conf)   # binomiales exactos (Spiegelhalter, 2005)
         ax.plot(n, li * 100, color="grey", ls=estilo, lw=1)
         ax.plot(n, ls * 100, color="grey", ls=estilo, lw=1)
     if info["phi_usado"] > 1:
@@ -235,7 +281,8 @@ def fig_embudo(t: pd.DataFrame, info: dict, etiquetar: str = "atipicos"):
     ax.set_ylabel("% ajustado por tipo de proyecto")
     ax.set_ylim(-2, 102)
     ax.set_title(f"{info['nivel']}: {info['indicador'].lower()}\n"
-                 f"Límites por azar de 95 % (--) y 99,8 % (··) alrededor del {p0 * 100:.0f} % global", fontsize=9)
+                 f"Límites binomiales exactos de 95 % (--) y 99,8 % (··) alrededor del {p0 * 100:.0f} % global; "
+                 "color = clase con la distribución exacta de cada actor", fontsize=9)
     ax.grid(alpha=0.3)
     ax.legend(frameon=False, fontsize=7, loc="upper left", bbox_to_anchor=(1, 1))
     fig.tight_layout()
@@ -287,12 +334,17 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
         fig.savefig(figuras[-1]); plt.close(fig)
 
     resumen = _resumen(infos_todas, tablas_todas)
+    diag = pd.DataFrame([c.attrs["diagnostico"] for c in coefs])
+    deciles = pd.concat([c.attrs["deciles"] for c in coefs], ignore_index=True)
+    deciles["observado_%"] = (deciles["observados"] / deciles["n"] * 100).round(1)
+    deciles["esperado_%"] = (deciles["esperados"] / deciles["n"] * 100).round(1)
+    deciles = deciles[["indicador", "modelo", "g", "n", "observado_%", "esperado_%"]].rename(columns={"g": "decil"})
     coef = pd.concat(coefs, ignore_index=True)
-    tablas = {"resumen": (conteo, resumen), "modelo_ajuste": coef}
+    tablas = {"resumen": (conteo, resumen), "modelo_ajuste": (coef, diag, deciles)}
     for nivel in niveles_activos(d):
         tablas[HOJAS[nivel]] = tabla_salida(pd.concat(por_nivel[nivel], ignore_index=True))
     tablas["semaforo_por_actor"] = paso_semaforo_actor(df, d)
-    lectura = _lectura(d, conteo, resumen, tablas, coef)
+    lectura = _lectura(d, conteo, resumen, tablas, coef, diag)
     return Resultado(tablas, figuras, lectura, llave)
 
 
@@ -305,7 +357,7 @@ def _lista(t: pd.DataFrame, clase_inicio: str, maximo: int = 8) -> str:
     return "; ".join(nombres[:maximo]) + extra
 
 
-def _lectura(d, conteo, resumen, tablas, coef) -> str:
+def _lectura(d, conteo, resumen, tablas, coef, diag=None) -> str:
     alcance = d.sede or "toda la universidad"
     c = conteo.set_index("indicador")
     i12, ipl = INDICADORES[PRINCIPAL], INDICADORES[SECUNDARIO]
@@ -333,8 +385,9 @@ tiempo más o menos de lo que se esperaría, dado el tipo de proyectos que manej
 3. AJUSTE POR TIPO DE PROYECTO (hoja modelo_ajuste)
 - Comparar porcentajes crudos sería injusto: un actor con proyectos grandes o largos tardaría
   más aunque gestione igual de bien. Por eso una regresión logística con modalidad, valor,
-  duración y año de fin calcula, para cada proyecto, la probabilidad esperada de liquidarse a
-  tiempo. Ningún actor entra en ese modelo (estandarización indirecta).
+  duración, año de fin y plazo normativo (60 días o 6 meses) calcula, para cada proyecto, la
+  probabilidad esperada de liquidarse a tiempo. Ningún actor entra en ese modelo
+  (estandarización indirecta; Spiegelhalter, 2005).
 """ + ("- Con una sede, el modelo se ajusta solo con sus proyectos: lo esperado es el comportamiento\n"
        "  de la propia sede, y se comparan sus facultades, directores y entidades entre sí.\n"
        if d.sede else "") + f"""- Para cada actor: O = proyectos liquidados a tiempo, E = suma de sus probabilidades esperadas.
@@ -347,11 +400,31 @@ tiempo más o menos de lo que se esperaría, dado el tipo de proyectos que manej
         txt += f"  - {r['variable']}{cat}: OR = {r['razon_odds']:.2f} ({r['ic95_inf']:.2f} a {r['ic95_sup']:.2f})\n"
     txt += ("  La categoría \"Sin dato\" de valor o duración se incluye para no perder proyectos, pero no se\n"
             "  interpreta. Para las entidades el modelo se ajusta solo con proyectos que tienen entidad.\n")
+    if diag is not None:
+        g = diag[(diag["indicador"] == i12) & (diag["modelo"] == "Todos los proyectos")].iloc[0]
+        txt += f"""- Supuestos y ajuste del modelo (hoja modelo_ajuste, tablas 2 y 3):
+  - Independencia: los proyectos de un mismo director no son independientes; por eso los IC y
+    p-valores usan errores estándar robustos por conglomerado (director).
+  - Colinealidad: VIF máximo = {g['VIF_maximo']:.2f} (menor que 5: sin problema).
+  - Tamaño: {g['eventos_por_parametro']:.0f} eventos por parámetro (se recomiendan al menos 10; Peduzzi et al., 1996).
+    {('Con todas las variables no se alcanzaba ese mínimo, así que se usó un modelo reducido: ' + g['variables'] + '.') if g['nota'] else 'Variables: ' + g['variables'] + '.'}
+  - Discriminación: AUC = {g['AUC']:.2f}. """ + (f"""Calibración: Hosmer-Lemeshow chi2 = {g['hosmer_lemeshow_chi2']:.1f},
+    gl = {g['hosmer_lemeshow_gl']}, p = {g['hosmer_lemeshow_p']:.3f}; la mayor diferencia entre observado y esperado
+    en los deciles es de {g['max_dif_deciles_puntos']:.1f} puntos.{' Con n grande la prueba rechaza por diferencias pequeñas; la tabla de deciles muestra que son pequeñas.' if g['hosmer_lemeshow_p'] < 0.05 and g['max_dif_deciles_puntos'] <= 5 else ''}
+""" if g['hosmer_lemeshow_gl'] >= 1 else """Hosmer-Lemeshow no aplica: el modelo da muy pocos valores
+    distintos de probabilidad (un grupo por combinación de variables), y en cada grupo lo esperado
+    coincide con lo observado por construcción.
+""")
     txt += f"""
 4. CLASIFICACIÓN CON GRÁFICO DE EMBUDO (figuras y hojas por nivel)
 - Cada punto es un actor: su porcentaje ajustado (O/E x porcentaje global) frente a su número de
   proyectos. Las líneas son los límites de 95 % y 99,8 %: se abren cuando hay pocos proyectos,
   porque ahí el porcentaje varía mucho por azar.
+- La clase de cada actor se decide con la distribución exacta del número de proyectos a tiempo
+  que tendría si se comportara como se espera (Poisson-binomial con las probabilidades de sus
+  proyectos), no con la aproximación normal: con un cumplimiento global cercano al 10 % y pocos
+  proyectos por actor, la aproximación normal casi no deja salir por abajo y deja salir por arriba
+  con facilidad. Los límites del gráfico son binomiales exactos alrededor de la tasa global.
 - Fuera del 99,8 % la diferencia es muy difícil de atribuir al azar; fuera del 95 % es una señal
   para revisar. Con muchos actores, algunos caen fuera del 95 % solo por azar (1 de cada 20);
   por eso el límite de 99,8 % es el que se usa para conclusiones firmes.

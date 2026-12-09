@@ -384,3 +384,222 @@ Es el insumo que usa el notebook de Manizales en procesar_alertas().
     * En 802 combinaciones (proyecto, tipo) hay varios eventos con la misma fecha y
       hora máxima, así que el "último" se escoge arbitrariamente.
     * Ignora las alertas de riesgo registradas a mano por personas.
+
+
+7. VARIABLES DE ANÁLISIS (DERIVADAS)
+----------------------------------------------------------------------
+Las mismas que la hoja diccionario_variables de M0 (fuente única: src/extension_unal/descriptivo.py).
+Para cada variable: columnas de origen, cálculo, tipo y escala, unidad, categorías y módulos.
+
+  dias
+      Origen: FECHA FIN EJECUCION; FECHA FIN PROCESO LIQUIDACION (Hermes)
+      Cálculo: Liquidados: fin proceso liquidación - fin ejecución. No liquidados: fecha de
+        corte - fin ejecución (censurado).
+      Tipo: Cuantitativa continua (razón)
+      Unidad: días
+      Valores: >= 0
+      Usada en: M3, M4, M5
+
+  evento
+      Origen: ESTADO HERMES; FECHA FIN PROCESO LIQUIDACION
+      Cálculo: 1 si el subestado es Liquidado y hay fecha de liquidación (o de resolución);
+        0 si no (censurado).
+      Tipo: Cualitativa dicotómica (nominal)
+      Unidad: -
+      Valores: 1 = liquidado; 0 = censurado
+      Usada en: M3, M4, M5
+
+  plazo_dias
+      Origen: FECHA LIQUIDACION QUIPU; FECHA FIN EJECUCION
+      Cálculo: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION; 180 si falta o está fuera de 1
+        a 400 días.
+      Tipo: Cuantitativa discreta (razón)
+      Unidad: días
+      Valores: 60 (sin entidad) o 180 a 184 (con entidad)
+      Usada en: M3, M4, M5
+
+  plazo_g
+      Origen: plazo_dias
+      Cálculo: 60 días si plazo_dias <= 90; 6 meses en otro caso.
+      Tipo: Cualitativa dicotómica (nominal)
+      Unidad: -
+      Valores: 60 días (sin entidad contratante); 6 meses (con entidad)
+      Usada en: M4
+
+  liquidacion_plazo
+      Origen: dias; evento; plazo_dias
+      Cálculo: 1 si se liquidó con dias <= plazo_dias. Solo proyectos cuyo plazo ya venció
+        al corte.
+      Tipo: Cualitativa dicotómica (nominal)
+      Unidad: -
+      Valores: 1 = dentro del plazo; 0 = fuera
+      Usada en: M3, M4
+
+  antes_alerta_alta
+      Origen: dias; evento; plazo_dias
+      Cálculo: 1 si se liquidó con dias <= plazo_dias + 15 x 30. Solo proyectos que ya
+        cumplieron esa fecha.
+      Tipo: Cualitativa dicotómica (nominal)
+      Unidad: -
+      Valores: 1 = antes de Alerta alta; 0 = después
+      Usada en: M4
+
+  categoria semáforo
+      Origen: dias; plazo_dias
+      Cálculo: Meses vencidos = (dias - plazo_dias) / 30, clasificados como la Matriz PIMRE.
+      Tipo: Cualitativa ordinal
+      Unidad: meses de 30 días
+      Valores: 0 no vencido (<= 0); 1 baja (<= 6); 2 media (<= 10); 3 media alta (<= 15); 4
+        alta (<= 25); 5 extemporaneidad (> 25)
+      Usada en: M0, M3, M4, M5
+
+  valor_smmlv
+      Origen: VALOR PROYECTO; FECHA INICIO (Hermes)
+      Cálculo: VALOR PROYECTO / salario mínimo del año de FECHA INICIO; vacío si el valor es
+        0 o 1 peso.
+      Tipo: Cuantitativa continua (razón)
+      Unidad: SMMLV
+      Valores: > 0
+      Usada en: M1, M2, M5
+
+  valor_g
+      Origen: valor_smmlv (M5) o VALOR PROYECTO (M3, M4)
+      Cálculo: Cuartiles del valor (M5: cuartiles del entrenamiento).
+      Tipo: Cualitativa ordinal
+      Unidad: -
+      Valores: Q1 (menor valor); Q2; Q3; Q4 (mayor valor); Sin dato
+      Usada en: M3, M4, M5
+
+  duracion_meses
+      Origen: FECHA INICIO; FECHA FIN EJECUCION
+      Cálculo: (FECHA FIN EJECUCION - FECHA INICIO) / 30.
+      Tipo: Cuantitativa continua (razón)
+      Unidad: meses de 30 días
+      Valores: >= 0
+      Usada en: descriptivo
+
+  duracion_g
+      Origen: duracion_meses
+      Cálculo: Cortes en 3, 6 y 12 meses.
+      Tipo: Cualitativa ordinal
+      Unidad: -
+      Valores: Hasta 3 meses; 3 a 6 meses; 6 a 12 meses; Más de 12 meses; Sin dato
+      Usada en: M3, M4, M5
+
+  modalidad_g
+      Origen: MODALIDAD
+      Cálculo: Educación Continua y Permanente; Servicios Académicos; resto agrupado.
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Educación continua; Servicios académicos; Otras modalidades
+      Usada en: M3, M4, M5
+
+  servicio
+      Origen: SUBMODALIDAD; MODALIDAD
+      Cálculo: Palabras clave de la submodalidad (GRUPOS_SERVICIO en m1_capacidades.py).
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Consultorías y asesorías; Interventorías; Laboratorio y otros servicios;
+        Diplomados; Cursos; Eventos académicos; Extensión solidaria; Otros
+      Usada en: M1, M2, M5
+
+  tipo_entidad
+      Origen: ORDEN ENTIDAD; TIPOLOGIA ECP
+      Cálculo: Primer orden no vacío; 'Abierto al público' si no hay entidad y es abierto.
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Nacional; Departamental; Municipal; Privada; ...; Abierto al público; Sin
+        dato
+      Usada en: M1, M5
+
+  acuerdo_g
+      Origen: TIPO ACUERDO VOLUNTADES
+      Cálculo: Seis tipos más frecuentes; el resto en 'Otro'.
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Contrato, convenio interadministrativo, orden de servicio, ...; Otro; Sin
+        dato
+      Usada en: M5
+
+  fuente_g
+      Origen: FUENTE FINANCIACION
+      Cálculo: Externa, Inscripciones y venta de servicios, Mixta (varias), Interna.
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Externa; Inscripciones y venta de servicios; Mixta; Interna; Sin dato
+      Usada en: M5
+
+  origen_g
+      Origen: ORIGEN DE LA PROPUESTA
+      Cálculo: Cinco orígenes más frecuentes; el resto en 'Otro'.
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Invitación directa; Iniciativa de la UAB o Facultad; ...
+      Usada en: M3, M5
+
+  sin_entidad
+      Origen: ENTIDAD CONTRATANTE
+      Cálculo: 1 si no hay documento de entidad reconocible.
+      Tipo: Cualitativa dicotómica
+      Unidad: -
+      Valores: 1 = sin entidad; 0 = con entidad
+      Usada en: M5
+
+  unidad
+      Origen: SEDE (nacional) o FACULTAD (una sede)
+      Cálculo: Grupos con menos de 100 (o 30) proyectos se agrupan en 'Otras'.
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Sedes o facultades
+      Usada en: M3, M5
+
+  anio_fin / anio_g
+      Origen: FECHA FIN EJECUCION
+      Cálculo: Año de fin (centrado en 2022 en M3; categoría en M4).
+      Tipo: Cuantitativa discreta / cualitativa ordinal
+      Unidad: año
+      Valores: 2018 a 2026
+      Usada en: M3, M4
+
+  dir_hist_tasa
+      Origen: historial del director en Hermes
+      Cálculo: (proyectos previos a tiempo + 2 p0) / (proyectos previos con resultado
+        conocido + 2): tasa suavizada.
+      Tipo: Cuantitativa continua
+      Unidad: proporción
+      Valores: 0 a 1
+      Usada en: M5 (candidata)
+
+  director
+      Origen: DOCUMENTO DIRECTOR
+      Cálculo: Código D0001... (D0001 = el de más proyectos); llave confidencial aparte.
+      Tipo: Cualitativa nominal (identificador)
+      Unidad: -
+      Valores: D0001 a Dnnnn
+      Usada en: M1, M2, M4
+
+  entidad
+      Origen: ENTIDAD CONTRATANTE (+ RUP, correcciones)
+      Cálculo: Nombre por NIT sin dígito de verificación (lectura.nombres_entidad).
+      Tipo: Cualitativa nominal (identificador)
+      Unidad: -
+      Valores: Nombre de la entidad (NIT)
+      Usada en: M1, M2, M4
+
+  segmento UNSPSC
+      Origen: SEGMENTO (RUP)
+      Cálculo: Segmento con más clases UNSPSC en el contrato; ocho más frecuentes, resto
+        agrupado.
+      Tipo: Cualitativa nominal
+      Unidad: -
+      Valores: Segmentos del catálogo UNSPSC
+      Usada en: M1
+
+  inicios por mes
+      Origen: FECHA INICIO
+      Cálculo: Número de proyectos establecidos que inician ejecución en el mes.
+      Tipo: Cuantitativa discreta (conteo)
+      Unidad: proyectos por mes
+      Valores: >= 0
+      Usada en: M6
+

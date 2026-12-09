@@ -56,8 +56,11 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
   datos_integrados.csv        una fila por proyecto, Hermes y Quipu unidos
   M0_calidad/
       M0_lectura.txt          explicación de los resultados en lenguaje sencillo (empezar aquí)
-      M0_calidad.xlsx         7 hojas: indicadores clave, cobertura, estados cruzados,
-                              concordancia, discrepancias, problemas de registro, muestra de auditoría
+      M0_calidad.xlsx         indicadores clave, cobertura, estados cruzados, concordancia,
+                              discrepancias, semáforo PIMRE, problemas de registro, muestra de
+                              auditoría, diccionario de variables de análisis y descriptivo
+                              (resumen numérico, frecuencias, faltantes, correlaciones)
+      1_valor_y_duracion.png, 2_tiempo_hasta_liquidar.png   figuras del análisis descriptivo
   M1_capacidades/
       M1_lectura.txt          qué se vende, a quién, por cuánto y quién lo hace (empezar aquí)
       M1_capacidades.xlsx     portafolio, clientes, concentración, entidades principales,
@@ -71,7 +74,7 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
   M3_supervivencia/
       M3_lectura.txt          explicación del análisis de tiempo hasta la liquidación (empezar aquí)
       M3_supervivencia.xlsx   población, curvas, plazo, log-rank, supuestos y modelo
-      1_liquidacion_total.png ... 4_modelo_factores.png
+      1_liquidacion_total.png ... 4_modelo_factores.png, 5_diagnostico_cox_snell.png (ajuste del AFT)
   M4_indicadores/
       M4_lectura.txt          explicación de la calificación de actores (empezar aquí)
       M4_indicadores.xlsx     resumen, modelo de ajuste, sedes, facultades, semáforo por actor,
@@ -182,7 +185,10 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
         texto.py, sedes.py    normalización de texto, fechas y sedes
         lectura.py            lectores de Quipu, Hermes, RUP y Alertas
         integracion.py        cruce y universo integrado
-        estadistica.py        Wilson, kappa, chi-cuadrado, Neyman, embudo observado/esperado
+        estadistica.py        Wilson, kappa, chi-cuadrado (con Monte Carlo), Hosmer-Lemeshow, Neyman,
+                              embudo observado/esperado con distribución exacta (Poisson-binomial)
+        semaforo.py           semáforo PIMRE y plazo normativo
+        descriptivo.py        diccionario de variables de análisis y análisis descriptivo
         m0_calidad.py         módulo M0
         m1_capacidades.py     módulo M1
         m2_redes.py           módulo M2
@@ -194,14 +200,14 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
         __main__.py           punto de entrada
     notebooks/                cuadernos por celdas de cada módulo (ver 3.1)
     tests/                    pruebas
-    docs/                     diccionario de datos y diagnóstico
+    docs/                     diccionario de datos, diagnóstico y revisión metodológica
     data/raw/                 archivos de entrada (no se versionan)
     outputs/                  resultados (no se versionan)
 
 
 6. HOJA DE RUTA
 ---------------
-    M0 Integración y calidad    Cruce, concordancia, discrepancias, muestra de auditoría    Listo
+    M0 Integración y calidad    Cruce, concordancia, discrepancias, auditoría, descriptivo  Listo
     M1 Capacidades              Portafolio, clientes, concentración, correspondencias       Listo
     M2 Redes                    Red director-entidad, Louvain, unidades, fragilidad         Listo
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo

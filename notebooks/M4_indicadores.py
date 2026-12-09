@@ -42,12 +42,16 @@ for nivel in m4.niveles_activos(d):
     print(f"  {m4.NIVELES[nivel]}: {(n >= m4.N_MIN).sum()} de {len(n)}")
 
 # %% Paso 2. Ajuste por tipo de proyecto (regresión logística)
-# Para qué: calcular la probabilidad esperada de cada proyecto según modalidad, valor, duración y
-# año, sin incluir a ningún actor. Razón de odds < 1: menos probable liquidar dentro del plazo.
+# Para qué: calcular la probabilidad esperada de cada proyecto según modalidad, valor, duración,
+# año (categórico) y plazo normativo, sin incluir a ningún actor. Razón de odds < 1: menos probable
+# liquidar dentro del plazo. Se revisan los supuestos: AUC, Hosmer-Lemeshow, VIF y eventos por
+# parámetro; los IC son robustos por director (proyectos de un mismo director no son independientes).
 IND = "liquidacion_plazo"   # cambiar a "antes_alerta_alta" para el indicador secundario
 p_esp, coef = m4.paso_ajuste(df, IND)
 p_ent, coef_ent = m4.paso_ajuste(df, IND, "entidad")
 display(coef.round(3))
+display(pd.DataFrame([coef.attrs["diagnostico"]]))
+display(coef.attrs["deciles"])
 
 # %% Paso 3. Observado / esperado y gráfico de embudo por nivel
 # Para qué: comparar a cada actor con lo esperado para sus proyectos y clasificarlo con los

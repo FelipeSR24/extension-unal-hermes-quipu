@@ -64,10 +64,21 @@ display(m0.problemas_registro(d, p))
 aud = m0.muestra_auditoria(p, MARGEN, CONFIANZA, cfg.semilla)
 display(aud["plan_muestra_auditoria"])
 
+# %% Paso 7. Diccionario de variables y análisis descriptivo (pauta 8 del Trabajo Final)
+# Para qué: documentar cada variable de análisis (origen, cálculo, escala, unidad, categorías) y
+# describir la población de M3 a M5: medidas de resumen, asimetría, atípicos (Tukey), frecuencias,
+# faltantes y correlaciones de Spearman. Se usa la mediana porque el valor es muy asimétrico.
+from extension_unal import descriptivo
+from extension_unal.m5_alerta import paso_datos
+display(descriptivo.tabla_diccionario())
+desc = descriptivo.describir(paso_datos(d)[0])
+for k in ("numericas", "categoricas", "faltantes", "correlaciones"):
+    display(desc[k])
+
 # %% Guardar resultados
 # Para qué: escribir el Excel y la lectura en outputs/ (los mismos archivos que la ejecución completa).
 carpeta = cfg.salidas / f"{d.fecha_corte:%Y%m%d}_{cfg.etiqueta}" / "M0_calidad"
-tablas, texto = m0.ejecutar(d, confianza=CONFIANZA, margen=MARGEN, semilla=cfg.semilla)
+tablas, texto = m0.ejecutar(d, confianza=CONFIANZA, margen=MARGEN, semilla=cfg.semilla, carpeta=carpeta)
 escribir_excel(tablas, carpeta / "M0_calidad.xlsx",
                f"M0 Integración y calidad - {cfg.etiqueta} - corte {d.fecha_corte.date()}", m0.DESCRIPCIONES)
 escribir_texto(texto, carpeta / "M0_lectura.txt")

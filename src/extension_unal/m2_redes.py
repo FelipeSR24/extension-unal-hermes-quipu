@@ -10,13 +10,16 @@ Métodos
 2. Centralidad: grado, fuerza (valor) e intermediación (betweenness) en el componente principal.
    La intermediación alta identifica a quienes conectan partes de la red que de otro modo
    quedarían separadas (intermediarios).
-3. Comunidades: algoritmo de Louvain (maximiza la modularidad Q). Para saber si la estructura
-   es real y no producto del azar, se compara Q con la de 30 redes aleatorias con los mismos
-   grados (modelo de configuración bipartito): prueba z y p-valor empírico.
+3. Comunidades: algoritmo de Louvain (Blondel et al., 2008; maximiza la modularidad Q de Newman
+   y Girvan, 2004). Las redes poco densas tienen Q alto aun al azar (Guimerà, Sales-Pardo y Amaral,
+   2004), así que se compara Q con la de 99 redes aleatorias con los mismos grados (modelo de
+   configuración bipartito): prueba z y p-valor empírico. Limitación: la Q usada es la de redes de
+   un solo tipo de nodo; la modularidad bipartita de Barber (2007) sería la medida específica.
 4. Facultades que comparten clientes: proyección facultad - facultad; peso = entidades en común,
    similitud de Jaccard = comunes / total de entidades de ambas.
 5. Fragilidad: qué parte del valor queda en entidades que pierden a todos los directores con
-   que han trabajado, si se retiran los directores de mayor valor, frente a retiros al azar.
+   que han trabajado, si se retiran los directores de mayor valor, frente a retiros al azar
+   (tolerancia a ataques dirigidos frente a fallas aleatorias; Albert, Jeong y Barabási, 2000).
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from .integracion import DatosIntegrados
 from .m1_capacidades import nombre_unidad, paso_bases
 
 SEMILLA = 2026
-REPETICIONES_NULO = 30
+REPETICIONES_NULO = 99      # p empírico mínimo = 1/100 (Davison y Hinkley, 1997)
 REPETICIONES_AZAR = 100
 FRACCIONES = [0, 0.01, 0.02, 0.05, 0.10, 0.20, 0.30, 0.50]
 MIN_COMUNIDAD = 5          # nodos mínimos para describir una comunidad
@@ -428,7 +431,8 @@ qué tan frágil es la relación con los clientes?
 
 4. COMUNIDADES (hoja comunidades, figura 1)
 - Louvain agrupa directores y entidades que trabajan más entre sí que con el resto.
-  Modularidad Q = {v['Modularidad Q (con pesos = proyectos)']} (de 0 a 1; más de 0,3 ya indica estructura clara).
+  Modularidad Q = {v['Modularidad Q (con pesos = proyectos)']} (de 0 a 1; Newman y Girvan, 2004, sugieren
+  que más de 0,3 indica estructura, pero en redes poco densas el azar también da Q alto).
 - Prueba frente al azar: en {REPETICIONES_NULO} redes aleatorias con los mismos grados, Q promedio = {prueba['Q_nulo_media']:.3f}.
   Las redes poco densas tienen Q alto incluso al azar; por eso se compara. La red real tiene
   Q = {prueba['Q_observado']:.3f} (z = {prueba['z']:.1f}, p = {prueba['p_empirico']:.3f}). {_texto_p(prueba)}

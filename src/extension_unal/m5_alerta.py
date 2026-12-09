@@ -20,9 +20,11 @@ Diseño
   el 1 de enero de 2021 y se valida con lo sabido el 1 de enero de 2023.
 - Modelos: referencia (AFT solo con el tipo de proyecto), AFT con el conjunto elegido
   (distribución Weibull, log-normal o log-logística por AIC) y Cox con el mismo conjunto.
-- Evaluación en la prueba: índice C de concordancia (IC por bootstrap); AUC y calibración en
-  tres momentos del semáforo (al vencer el plazo, a los 6 y a los 15 meses de vencido) usando
-  solo proyectos que ya cumplieron esa fecha; distribución pronosticada vs observada por
+- Evaluación en la prueba: índice C de concordancia (Harrell, IC por bootstrap); en tres momentos
+  del semáforo (al vencer el plazo, a los 6 y a los 15 meses de vencido), con solo proyectos que ya
+  cumplieron esa fecha: AUC, puntaje de Brier y calibración (intercepto y pendiente de Cox, 1958),
+  frente a una regresión logística entrenada para ese mismo momento (método del curso, que solo
+  puede usar proyectos que ya cumplieron la fecha); distribución pronosticada vs observada por
   categoría (Kaplan-Meier).
 - Elección: AFT, salvo que Cox sea significativamente mejor (IC de la diferencia de C sin 0): el
   AFT da una curva completa por proyecto y razones de tiempo fáciles de leer.
@@ -92,7 +94,8 @@ DESCRIPCIONES = {
     "datos": "Población, partición temporal y, con Kaplan-Meier, en qué categoría del semáforo terminan liquidándose.",
     "seleccion_variables": "Índice C de cada conjunto de variables en la validación interna (lo sabido en 2021 vs lo sabido en 2023).",
     "desempeno": "Por modelo, en la prueba: índice C (IC 95 % bootstrap) y diferencia con la referencia.",
-    "momentos": "AUC y calibración en tres momentos del semáforo, con proyectos que ya cumplieron esa fecha.",
+    "momentos": ("AUC, Brier y calibración (intercepto y pendiente) en tres momentos del semáforo, con proyectos que ya "
+                 "cumplieron esa fecha; comparación con una regresión logística entrenada para cada momento."),
     "categorias": "Distribución por categoría del semáforo: pronosticada (promedio) vs observada (Kaplan-Meier) en la prueba.",
     "coeficientes": "Modelo final (todos los datos): razones de tiempo con IC 95 % (TR > 1 = tarda más que la referencia).",
     "importancia": "Importancia por permutación en la prueba: cuánto baja el índice C al desordenar cada variable.",
@@ -147,6 +150,7 @@ def construir_variables(d: DatosIntegrados, proy: pd.DataFrame, p0: float, corte
     x["valor_g"] = pd.cut(smmlv, [-np.inf, *cortes_valor, np.inf],
                           labels=["Q1 (menor valor)", "Q2", "Q3", "Q4 (mayor valor)"]).astype(object).fillna("Sin dato")
     meses = (x["fecha_fin_ejecucion"] - x["fecha_inicio"]).dt.days / DIAS_MES
+    meses = meses.where(meses >= 0)          # fin anterior al inicio: error de registro -> "Sin dato"
     x["duracion_g"] = pd.cut(meses, [-np.inf, 3, 6, 12, np.inf], labels=["Hasta 3 meses", "3 a 6 meses", "6 a 12 meses",
                                                                         "Más de 12 meses"]).astype(object).fillna("Sin dato")
     x["anio_inicio"] = anio.fillna(anio.median())
@@ -232,7 +236,10 @@ def matriz(df: pd.DataFrame, conjunto: str, ref: dict | None = None, extra: list
         if nuevo:
             cuenta = v.value_counts()
             niveles = [n for n in cuenta.index if cuenta[n] >= MIN_NIVEL]
-            base = REF_PREFERIDA.get(c) if REF_PREFERIDA.get(c) in niveles else niveles[0]
+            # Referencia: la preferida si existe; si no, el nivel más frecuente que no sea "Sin dato"
+            # (comparar contra el dato faltante no es interpretable)
+            con_dato = [n for n in niveles if n != "Sin dato"] or niveles
+            base = REF_PREFERIDA.get(c) if REF_PREFERIDA.get(c) in niveles else con_dato[0]
             ref["niveles"][c] = (base, [n for n in niveles if n != base], len(niveles) < len(cuenta))
         base, otros, hay_raros = ref["niveles"][c]
         for n in otros:
@@ -354,6 +361,41 @@ class Evaluacion:
 NOMBRE_REF = "Referencia (AFT, solo tipo de proyecto)"
 
 
+def calibracion(y: np.ndarray, p: np.ndarray) -> dict:
+    """Puntaje de Brier (Brier, 1950; 0 = perfecto) y calibración de Cox (1958): regresión logística
+    de y sobre logit(p). Pendiente 1 e intercepto 0 = bien calibrado; pendiente < 1 = pronósticos
+    demasiado extremos; intercepto > 0 = el modelo subestima la proporción."""
+    import statsmodels.api as sm
+    p = np.clip(np.asarray(p, float), 1e-6, 1 - 1e-6)
+    y = np.asarray(y, float)
+    out = {"Brier": round(float(np.mean((p - y) ** 2)), 4)}
+    try:
+        lp = np.log(p / (1 - p))
+        m = sm.GLM(y, sm.add_constant(lp), family=sm.families.Binomial()).fit()
+        mi = sm.GLM(y, np.ones_like(lp), family=sm.families.Binomial(), offset=lp).fit()
+        out.update(pendiente_calibracion=round(float(m.params[1]), 3),
+                   intercepto_calibracion=round(float(mi.params[0]), 3))
+    except Exception:
+        out.update(pendiente_calibracion=np.nan, intercepto_calibracion=np.nan)
+    return out
+
+
+def logistica_momento(entreno: pd.DataFrame, y: np.ndarray, prueba: pd.DataFrame, conjunto: str):
+    """Probabilidad de estar liquidado en un momento fijo con una regresión logística (método visto en
+    Métodos de Regresión y Aprendizaje Automático) con las mismas variables del modelo de supervivencia."""
+    import statsmodels.api as sm
+    if len(y) < 100 or y.sum() < 10 or (len(y) - y.sum()) < 10:
+        return None
+    X, ref = matriz(entreno, conjunto)
+    Xp, _ = matriz(prueba, conjunto, ref)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mod = sm.GLM(y, sm.add_constant(X, has_constant="add"), family=sm.families.Binomial())
+        # Penalización ridge mínima (como el AFT) para que categorías raras no den estimaciones infinitas
+        res = mod.fit_regularized(alpha=PENALIZACION / len(y), L1_wt=0.0)
+    return np.asarray(mod.predict(res.params, sm.add_constant(Xp, has_constant="add")))
+
+
 def paso_modelos(b: pd.DataFrame, conjunto: str, corte) -> Evaluacion:
     tr, te = b[~b["prueba"]], b[b["prueba"]]
     Ttr, Etr = censurar(tr, CORTE_ENTRENAMIENTO)
@@ -385,17 +427,27 @@ def paso_modelos(b: pd.DataFrame, conjunto: str, corte) -> Evaluacion:
     # Momentos del semáforo: solo proyectos que ya cumplieron esa fecha (sin censura)
     plazo = te["plazo_dias"].to_numpy(float)
     lim = limites_dias(plazo)
+    lim_tr = limites_dias(tr["plazo_dias"].to_numpy(float))
     mom = []
     for k, nombre in MOMENTOS:
         hasta = lim[:, k]
         elig = (te["fecha_fin_ejecucion"] + pd.to_timedelta(hasta, "D") <= pd.Timestamp(corte)).to_numpy()
         y = ((Ete == 1) & (Tte <= hasta))[elig].astype(int)
-        for n in (elegido, NOMBRE_REF):
-            p = 1 - _S_en(S[n][elig], hasta[elig][:, None])[:, 0]
+        pron = {n: 1 - _S_en(S[n][elig], hasta[elig][:, None])[:, 0] for n in (elegido, NOMBRE_REF)}
+        # Comparación con el método del curso: regresión logística entrenada para este momento, con
+        # los proyectos de entrenamiento que ya lo habían cumplido el 1-ene-2023 y las mismas variables
+        h_tr = lim_tr[:, k]
+        el_tr = (tr["fecha_fin_ejecucion"] + pd.to_timedelta(h_tr, "D") <= CORTE_ENTRENAMIENTO).to_numpy()
+        y_tr = ((Etr == 1) & (Ttr <= h_tr))[el_tr].astype(int)
+        p_log = logistica_momento(tr[el_tr], y_tr, te[elig], modelos[aft.nombre].conjunto)
+        if p_log is not None:
+            pron[f"Regresión logística a este momento ({int(el_tr.sum())} proyectos de entrenamiento)"] = p_log
+        for n, p in pron.items():
             mom.append({"momento": nombre, "modelo": n, "proyectos": int(elig.sum()),
                         "liquidado_observado_%": round(y.mean() * 100, 1),
                         "liquidado_pronosticado_%": round(p.mean() * 100, 1),
-                        "AUC": round(roc_auc_score(y, p), 3) if 0 < y.sum() < len(y) else np.nan})
+                        "AUC": round(roc_auc_score(y, p), 3) if 0 < y.sum() < len(y) else np.nan,
+                        **calibracion(y, p)})
     momentos = pd.DataFrame(mom)
 
     obs = distribucion_km(te).iloc[0]
@@ -688,7 +740,11 @@ def _texto_calibracion(ev: Evaluacion) -> str:
          else f"hay diferencias de hasta {dif:.0f} puntos entre lo pronosticado y lo observado")
     return (t + f"; el AUC promedio en los tres momentos es {auc:.2f} ("
             + ("capacidad moderada de distinguir proyectos" if auc < 0.75 else "buena capacidad de distinguir proyectos")
-            + "). El comportamiento cambia con los años: conviene reentrenar el modelo en cada corte.")
+            + "). " + (f"La pendiente de calibración baja a {m['pendiente_calibracion'].min():.2f} en el momento más lejano: "
+                       "a largo plazo las probabilidades individuales son demasiado extremas (el promedio sí acierta), "
+                       "así que deben leerse como un orden de riesgo más que como probabilidades exactas. "
+                       if m["pendiente_calibracion"].min() < 0.8 else "")
+            + "El comportamiento cambia con los años: conviene reentrenar el modelo en cada corte.")
 
 
 def _lectura(d, datos, seleccion, conjunto, ev, coef, imp, alertas, lista, resumen, sede_eval) -> str:
@@ -741,15 +797,30 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
         txt += f"  - {m}: C = {f['indice_C']:.3f} ({f['C_IC95']})" + (f"; frente a la referencia {f['diferencia_vs_referencia']}" if f['diferencia_vs_referencia'] else "") + "\n"
     txt += (f"- Cox menos AFT: {np.mean(d_cox):+.3f} (IC 95 %: {np.percentile(d_cox, 2.5):+.3f} a {np.percentile(d_cox, 97.5):+.3f}). "
             + ("Cox es significativamente mejor y se elige." if ev.elegido == "Cox" else
-               "No es significativamente mejor, así que se usa el AFT: da una curva completa por proyecto\n  y razones de tiempo fáciles de leer.")
+               ("El AFT es significativamente mejor que Cox" if np.percentile(d_cox, 97.5) < 0 else "Cox no es significativamente mejor")
+               + ", así que se usa el AFT: da una curva completa por proyecto\n  y razones de tiempo fáciles de leer.")
             + f"\n- Modelo elegido: {ev.elegido}.\n" + _texto_vs_referencia(ev))
     txt += """
 5. ¿ACIERTA EL PRONÓSTICO? (hojas momentos y categorias, figuras 1 y 2)
 - En tres momentos del semáforo, con proyectos de prueba que ya cumplieron esa fecha:
 """
+    todos = ev.momentos.set_index("momento")
     for nombre, r in mom.iterrows():
         txt += (f"  - {nombre}: liquidado {r['liquidado_observado_%']:.0f} % real vs {r['liquidado_pronosticado_%']:.0f} % "
-                f"pronosticado; AUC {r['AUC']:.2f} ({r['proyectos']} proyectos).\n")
+                f"pronosticado; AUC {r['AUC']:.2f}; Brier {r['Brier']:.3f}; pendiente de calibración "
+                f"{r['pendiente_calibracion']:.2f} ({r['proyectos']} proyectos).\n")
+        lg = todos.loc[[nombre]]
+        lg = lg[lg["modelo"].str.startswith("Regresión logística")]
+        if len(lg):
+            g = lg.iloc[0]
+            txt += (f"    Regresión logística entrenada solo para ese momento: AUC {g['AUC']:.2f}; Brier {g['Brier']:.3f}; "
+                    f"pronostica {g['liquidado_pronosticado_%']:.0f} %.\n")
+    txt += ("- Brier: error cuadrático medio de la probabilidad (0 = perfecto). Pendiente de calibración (Cox, 1958):\n"
+            "  1 = las probabilidades tienen la escala correcta; menor que 1, son demasiado extremas.\n"
+            "- La regresión logística (vista en el curso) necesita un modelo por momento y solo puede aprender de\n"
+            "  proyectos que ya cumplieron esa fecha; el modelo de supervivencia da los tres momentos y las seis\n"
+            "  categorías con un solo ajuste y aprovecha los censurados. Si sus AUC son parecidos, la ventaja del\n"
+            "  modelo de supervivencia es la coherencia y el uso de todos los datos, no una mayor precisión.\n")
     txt += "- Categoría en que se liquidan los proyectos de prueba (pronosticado / observado con Kaplan-Meier):\n"
     for c, r in cat.iterrows():
         txt += f"  - {c}: {r['pronosticado_%']:.0f} % / {r['observado_KM_%']:.0f} %\n"

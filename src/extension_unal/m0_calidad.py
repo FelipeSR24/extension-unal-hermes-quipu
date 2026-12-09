@@ -141,8 +141,8 @@ def discrepancias(p: pd.DataFrame, confianza: float) -> dict[str, pd.DataFrame]:
         t.insert(0, "indicador", nombre)
         partes.append(t)
         pr = chi_cuadrado(a, "sede_final", col)
-        pr["advertencia"] = ("Más del 20 % de celdas con frecuencia esperada < 5: leer con cautela "
-                             "o agrupar las sedes pequeñas" if pr["pct_celdas_esperado_menor_5"] > 20 else "")
+        pr["advertencia"] = ("Más del 20 % de celdas con frecuencia esperada < 5 (regla de Cochran): usar el "
+                             "p-valor de Monte Carlo" if pr["pct_celdas_esperado_menor_5"] > 20 else "")
         pruebas.append({"indicador": nombre, **pr})
     tasas = pd.concat(partes, ignore_index=True)
     return {"discrepancias_por_sede": tasas, "pruebas_chi2_sede": pd.DataFrame(pruebas)}
@@ -161,6 +161,8 @@ def problemas_registro(d: DatosIntegrados, p: pd.DataFrame) -> pd.DataFrame:
         ("Hermes", "Porcentaje de cumplimiento fuera de [0, 1]",
          int((~h["pct_cumplimiento"].between(0, 1) & h["pct_cumplimiento"].notna()).sum())),
         ("Hermes", "Facultad vacía (se completa con la UAB)", int(h["facultad_vacia"].sum())),
+        ("Hermes", "Establecidos con fin de ejecución anterior al inicio (duración = Sin dato)",
+         int((h["establecido"] & (h["fecha_fin_ejecucion"] < h["fecha_inicio"])).sum())),
         ("Hermes", "Entidad escrita pero sin documento reconocible",
          int((h["entidad_contratante"].notna() & h["entidad_documento"].isna()).sum())),
         ("Hermes", "NIT de entidad sin nombre en ningún registro",
@@ -306,7 +308,9 @@ def tabla_discrepancias(disc: dict) -> pd.DataFrame:
     fila = {"sede": "Chi-cuadrado sede x indicador: p-valor (V de Cramér)", "proyectos_cruzados": ""}
     for ind in principales:
         if ind in pr.index and pd.notna(pr.loc[ind, "p_valor"]):
-            fila[ind] = f"p = {pr.loc[ind, 'p_valor']:.4f} (V = {pr.loc[ind, 'v_cramer']:.2f})"
+            mc = pr.loc[ind, "p_valor_monte_carlo"]
+            fila[ind] = (f"p = {pr.loc[ind, 'p_valor']:.4f}" + (f"; Monte Carlo p = {mc:.4f}" if pd.notna(mc) else "")
+                         + f" (V = {pr.loc[ind, 'v_cramer']:.2f})")
     return pd.concat([ancho, pd.DataFrame([fila])], ignore_index=True)
 
 
@@ -365,7 +369,7 @@ empresa + código Quipu, y se midió qué tan completos y coherentes son entre s
 - Regla: un proyecto liquidado en Hermes debe estar LIQUIDADO en Quipu; uno en ejecución o en
   liquidación debe estar ACTIVO.
 - Kappa de Cohen: {v['Kappa de Cohen, estado liquidado (IC 95 %)']}. Mide el acuerdo descontando el azar
-  (0 = azar, 1 = perfecto; más de 0,6 se considera bueno y más de 0,8 muy bueno).
+  (0 = azar, 1 = perfecto; según Landis y Koch, 1977: 0,61 a 0,80 sustancial y más de 0,80 casi perfecto).
 - Inconsistentes: {v['Proyectos con estado inconsistente (IC 95 %)']}.
   "Pendiente Hermes": liquidado en Quipu pero abierto en Hermes. "Pendiente Quipu": lo contrario.
 - La hoja estados_cruzados muestra todas las etapas solo como descripción. Aparte, hay
@@ -423,11 +427,16 @@ DESCRIPCIONES = {
     "entidades_sin_nombre": ("NIT sin nombre en ningún registro, con una sugerencia tomada del nombre del proyecto. "
                              "Confirme y copie nit,nombre en data/raw/correcciones_entidades.csv."),
     "muestra_auditoria": "Plan de muestreo por sede y lista de proyectos seleccionados al azar para revisar.",
+    "diccionario_variables": ("Diccionario de las variables de análisis: columnas de origen, cálculo, tipo y escala de "
+                              "medición, unidad, categorías y módulos que las usan."),
+    "descriptivo": ("Población de análisis (M3 a M5): resumen de variables numéricas (incluye asimetría y atípicos de "
+                    "Tukey), frecuencias de las categóricas, faltantes por columna original y correlaciones de Spearman."),
 }
 
 
 def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
-             semilla: int = 2026) -> tuple[dict[str, pd.DataFrame], str]:
+             semilla: int = 2026, carpeta=None) -> tuple[dict[str, pd.DataFrame], str]:
+    """Calidad e integración y, si se da `carpeta`, análisis descriptivo con sus figuras."""
     p = preparar(d)
     cob = cobertura(p, confianza)
     hay_cruce = (p["origen"] == "Hermes y Quipu").any()
@@ -452,9 +461,22 @@ def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
         pl = plan[["sede", "N_proyectos", "p_observada", "n_muestra"]].copy()
         pl["p_observada"] = pl["p_observada"].round(3)
         tablas["muestra_auditoria"] = (pl, aud["muestra_auditoria"])
+    texto_desc = ""
+    from . import descriptivo
+    tablas["diccionario_variables"] = descriptivo.tabla_diccionario()
+    try:
+        from .m5_alerta import paso_datos
+        base, _ = paso_datos(d)
+        desc = descriptivo.describir(base)
+        tablas["descriptivo"] = (desc["numericas"], desc["categoricas"], desc["faltantes"], desc["correlaciones"])
+        if carpeta is not None:
+            descriptivo.figuras(desc, carpeta)
+        texto_desc = descriptivo.lectura(desc)
+    except Exception as e:  # p. ej., una sede sin proyectos terminados
+        texto_desc = f"\n7. ANÁLISIS DESCRIPTIVO\n- No se pudo calcular con este alcance ({e}).\n"
     notas = list(d.notas)
     if not hay_cruce:
         notas.append("No hay proyectos cruzados entre Hermes y Quipu con este filtro: se omiten la "
                      "concordancia, las discrepancias y la muestra de auditoría.")
-    texto = _lectura(d, ind, conc, disc) + _lectura_semaforo(sem) + "\nNOTAS\n" + "\n".join("- " + n for n in notas) + "\n"
+    texto = _lectura(d, ind, conc, disc) + _lectura_semaforo(sem) + texto_desc + "\nNOTAS\n" + "\n".join("- " + n for n in notas) + "\n"
     return tablas, texto
