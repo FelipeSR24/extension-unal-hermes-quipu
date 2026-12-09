@@ -144,3 +144,24 @@ def test_m1_corre(nacional, tmp_path):
     # Análisis de correspondencias: la inercia total es chi2 / n
     t, prueba, _, ca = m1.paso_especializacion(m1.paso_bases(nacional)[1])
     assert abs(ca["inercia"].sum() - prueba["chi2"] / t.values.sum()) < 1e-6
+
+
+def test_nit_sin_digito_verificacion():
+    import pandas as pd
+    from extension_unal.lectura import digito_verificacion, normalizar_nit
+    assert digito_verificacion("830027904") == 1          # DIMAR: 830027904-1
+    s = pd.Series(["8300279041", "830027904", "8300279049", "1234567890"])
+    assert normalizar_nit(s).tolist() == ["830027904", "830027904", "8300279049", "1234567890"]
+
+
+def test_m2_corre(nacional, tmp_path):
+    from extension_unal import m2_redes as m2
+    r = m2.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 4
+    frag = r.tablas["fragilidad"]
+    # Sin retiros se conserva todo; el retiro dirigido nunca conserva más que el azar en promedio
+    assert frag.loc[0, "valor_conservado_%_dirigido"] == 100
+    assert (frag["valor_conservado_%_dirigido"] <= frag["valor_conservado_%_azar"] + 1e-9).all()
+    # La red es bipartita: ninguna arista une dos directores o dos entidades
+    h, e, G = m2.paso_red(nacional)
+    assert all(a[0] != b[0] for a, b in G.edges())

@@ -36,6 +36,7 @@ import statsmodels.api as sm
 
 from .estadistica import embudo, limites_embudo, wilson
 from .integracion import DatosIntegrados
+from .lectura import nombres_entidad
 from .m3_supervivencia import NOMBRES, _diseno, construir_poblacion
 
 N_MIN = 10               # proyectos mínimos para clasificar a un actor
@@ -78,7 +79,7 @@ def codificar_directores(d: DatosIntegrados) -> pd.DataFrame:
     """Código estable dentro de un mismo corte: D0001 = director con más proyectos establecidos."""
     h = d.proyectos[d.proyectos["establecido"].fillna(False) & d.proyectos["documento_director"].notna()]
     g = (h.groupby("documento_director")
-         .agg(proyectos=("codigo_hermes", "size"), nombre=("nombre_director", lambda s: s.mode().iat[0]),
+         .agg(proyectos=("codigo_hermes", "size"), nombre=("nombre_director", lambda s: s.mode().iat[0] if s.notna().any() else ""),
               sede=("sede", lambda s: s.mode().iat[0]))
          .reset_index().sort_values(["proyectos", "documento_director"], ascending=[False, True]))
     g["codigo"] = [f"D{i:04d}" for i in range(1, len(g) + 1)]
@@ -94,9 +95,7 @@ def paso_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame, pd.D
     df["facultad"] = df["facultad"].fillna("Sin facultad")
     if d.sede is None:
         df["facultad"] = df["sede"] + " - " + df["facultad"]
-    nombre_ent = (df.dropna(subset=["entidad_documento"]).groupby("entidad_documento")["entidad_nombre"]
-                  .agg(lambda s: s.mode().iat[0]))
-    df["entidad"] = df["entidad_documento"].map(nombre_ent)
+    df["entidad"] = df["entidad_documento"].map(nombres_entidad(d.proyectos))
     df["entidad"] = df["entidad"].where(df["entidad"].isna(), df["entidad"] + " (" + df["entidad_documento"] + ")")
     corte = d.fecha_corte
     df["base_liquidacion_12m"] = df["fecha_fin_ejecucion"] <= corte - pd.Timedelta(days=365)

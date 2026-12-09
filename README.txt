@@ -62,6 +62,11 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       M1_capacidades.xlsx     portafolio, clientes, concentración, entidades principales,
                               especialización, correspondencias, directores principales
       1_portafolio.png, 2_lorenz.png, 3_correspondencias.png
+  M2_redes/
+      M2_lectura.txt          quién trabaja con quién, comunidades y fragilidad (empezar aquí)
+      M2_redes.xlsx           estructura, directores y entidades centrales, comunidades,
+                              unidades que comparten clientes, fragilidad
+      1_red_director_entidad.png ... 4_fragilidad.png
   M3_supervivencia/
       M3_lectura.txt          explicación del análisis de tiempo hasta la liquidación (empezar aquí)
       M3_supervivencia.xlsx   población, curvas, plazo, log-rank, supuestos y modelo
@@ -89,6 +94,7 @@ la marca "# %%". Cada celda hace un paso del análisis y muestra sus tablas y fi
     00_integracion.py      lectura de archivos, etapa del ciclo de vida e integración
     M0_calidad.py          cobertura, concordancia, discrepancias, problemas y muestra de auditoría
     M1_capacidades.py      portafolio, clientes, Gini y HHI, chi-cuadrado y correspondencias
+    M2_redes.py            red bipartita, centralidad, Louvain con modelo nulo, Jaccard, fragilidad
     M3_supervivencia.py    población, Kaplan-Meier, plazo, log-rank, Cox / AFT
     M4_indicadores.py      indicadores, ajuste logístico, observado/esperado y embudos por nivel
     M6_series.py           serie, Box-Cox y STL, identificación Box-Jenkins, validación, pronóstico
@@ -129,6 +135,9 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
                     Salió del ciclo de vida y no pasará al siguiente estado.
   Los análisis (cobertura, concordancia, discrepancias, supervivencia y series) usan solo los
   establecidos. Las otras etapas solo se describen.
+- Entidades contratantes: se identifican por NIT. Si el NIT trae el dígito de verificación
+  (10 dígitos que empiezan por 8 o 9 y el último es el dígito correcto según la DIAN), se quita,
+  para que la misma entidad no aparezca dos veces.
 - Con --sede, el filtro se aplica después de integrar, con la sede de Hermes (o la de Quipu si el
   proyecto no está en Hermes). Una sede que sube solo sus archivos obtiene el mismo resultado.
 
@@ -144,6 +153,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
         estadistica.py        Wilson, kappa, chi-cuadrado, Neyman, embudo observado/esperado
         m0_calidad.py         módulo M0
         m1_capacidades.py     módulo M1
+        m2_redes.py           módulo M2
         m3_supervivencia.py   módulo M3
         m4_indicadores.py     módulo M4
         m6_series.py          módulo M6
@@ -160,7 +170,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
 ---------------
     M0 Integración y calidad    Cruce, concordancia, discrepancias, muestra de auditoría    Listo
     M1 Capacidades              Portafolio, clientes, concentración, correspondencias       Listo
-    M2 Redes                    Grafos director-entidad y facultad-entidad                  Pendiente
+    M2 Redes                    Red director-entidad, Louvain, unidades, fragilidad         Listo
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
     M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo
     M5 Alerta temprana          Logit, LASSO, Random Forest; validez de las alertas         Pendiente

@@ -31,6 +31,7 @@ from scipy import stats
 
 from .estadistica import chi_cuadrado
 from .integracion import DatosIntegrados
+from .lectura import nombres_entidad
 from .m4_indicadores import codificar_directores
 
 INICIO = pd.Timestamp("2018-01-01")
@@ -125,9 +126,7 @@ def paso_bases(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
     h["tipo_entidad"] = tipo_entidad(h["orden_entidad"], h["tipologia_ecp"])
     llave = codificar_directores(d)
     h["director"] = h["documento_director"].map(llave.set_index("documento_director")["codigo"])
-    nombre = (h.dropna(subset=["entidad_documento"]).groupby("entidad_documento")["entidad_nombre"]
-              .agg(lambda s: s.mode().iat[0]))
-    h["entidad"] = h["entidad_documento"].map(nombre)
+    h["entidad"] = h["entidad_documento"].map(nombres_entidad(d.proyectos))
 
     r = d.rup.copy() if d.rup is not None else pd.DataFrame()
     if len(r):

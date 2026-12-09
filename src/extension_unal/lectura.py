@@ -6,6 +6,8 @@ Los encabezados se reconocen sin importar tildes, mayúsculas o espacios sobrant
 
 from __future__ import annotations
 
+import html
+
 import re
 from pathlib import Path
 
@@ -256,15 +258,46 @@ def etapa_ciclo_vida(fase_num: pd.Series, subestado: pd.Series) -> pd.Series:
     return e
 
 
+def digito_verificacion(nit9: str) -> int:
+    """Dígito de verificación de un NIT colombiano (algoritmo de la DIAN, módulo 11)."""
+    pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71]
+    r = sum(int(c) * pesos[i] for i, c in enumerate(reversed(nit9))) % 11
+    return r if r < 2 else 11 - r
+
+
+def normalizar_nit(doc: pd.Series) -> pd.Series:
+    """Quita el dígito de verificación cuando el NIT viene con él: 10 dígitos que empiezan por 8 o 9
+    y cuyo último dígito es el de verificación de los 9 primeros ('8300279041' -> '830027904').
+    Así la misma entidad no aparece dos veces."""
+    def f(x):
+        if isinstance(x, str) and len(x) == 10 and x[0] in "89" and x.isdigit() \
+                and digito_verificacion(x[:9]) == int(x[9]):
+            return x[:9]
+        return x
+    return doc.map(f).astype("string")
+
+
+def nombres_entidad(df: pd.DataFrame) -> pd.Series:
+    """Nombre más frecuente de cada entidad (por NIT). Si ninguno de sus registros tiene nombre,
+    'NIT <número>'. Devuelve una serie indexada por entidad_documento."""
+    e = df.dropna(subset=["entidad_documento"])
+    nombre = e.dropna(subset=["entidad_nombre"]).groupby("entidad_documento")["entidad_nombre"].agg(
+        lambda s: s.mode().iat[0])
+    todos = pd.Index(e["entidad_documento"].unique())
+    return nombre.reindex(todos).fillna("NIT " + pd.Series(todos, index=todos).astype(str))
+
+
 def _partir_entidad(entidad: pd.Series) -> pd.DataFrame:
-    """'N.I.T. 8300279041 - NOMBRE' -> tipo 'NIT', número '8300279041', nombre."""
+    """'N.I.T. 8300279041 - NOMBRE' -> tipo 'NIT', número '830027904' (sin dígito de verificación), nombre."""
     s = entidad.astype("string").str.strip()
     p = s.str.extract(r"^\s*([A-Za-z\.]+)\s*([\d\-]+)\s*-\s*(.*)$")
     tipo = p[0].str.replace(".", "", regex=False).str.upper()
+    nombre = p[2].str.strip().where(p[2].notna(), s)
+    nombre = nombre.map(lambda x: html.unescape(x) if isinstance(x, str) else x)  # '&amp;' -> '&'
     return pd.DataFrame({
         "entidad_tipo_doc": tipo,
-        "entidad_documento": solo_digitos(p[1]),
-        "entidad_nombre": p[2].str.strip().where(p[2].notna(), s),
+        "entidad_documento": normalizar_nit(solo_digitos(p[1])),
+        "entidad_nombre": nombre.mask(nombre.fillna("").str.strip() == ""),
     })
 
 
