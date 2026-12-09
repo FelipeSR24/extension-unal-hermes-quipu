@@ -2,7 +2,7 @@
 
 Diseño
 - Población: proyectos Hermes que terminaron ejecución entre 2018-01-01 y la fecha de corte
-  (establecidos: ejecución, liquidación o liquidado; sin formulación ni derogados). Desde 2018 para evitar el truncamiento por la izquierda: los
+  (establecidos: ejecución, liquidación o liquidado; sin formulación ni no vigentes). Desde 2018 para evitar el truncamiento por la izquierda: los
   proyectos que terminaron antes solo están en Hermes si seguían abiertos cuando se implantó.
 - Tiempo: días entre FECHA FIN EJECUCIÓN y FECHA FIN PROCESO LIQUIDACIÓN.
 - Evento: proyecto liquidado. Censura: no liquidado al corte (se sabe que lleva al menos t días).
@@ -73,8 +73,8 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     h = d.proyectos[d.proyectos["codigo_hermes"].notna()].copy()
     corte = d.fecha_corte
     pasos = [("Proyectos en Hermes", len(h))]
-    h = h[h["establecido"]]  # ejecución, liquidación o liquidado (sin formulación ni derogados)
-    pasos.append(("En ejecución o liquidación (sin derogados)", len(h)))
+    h = h[h["establecido"]]  # ejecución, liquidación o liquidado (sin formulación ni no vigentes)
+    pasos.append(("Establecidos (ejecución, liquidación o liquidado)", len(h)))
     h = h[h["fecha_fin_ejecucion"].notna() & (h["fecha_fin_ejecucion"] < corte)]
     pasos.append(("Con fin de ejecución anterior al corte", len(h)))
     h = h[h["fecha_fin_ejecucion"] >= INICIO_COHORTE]
@@ -404,7 +404,7 @@ Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 
 2. POBLACIÓN Y POR QUÉ SE USA SUPERVIVENCIA (hoja poblacion)
 - Se analizan {v['Sin fechas inconsistentes (liquidación antes del fin)']} proyectos establecidos (en ejecución, en liquidación o liquidados;
-  sin formulación ni derogados) que terminaron ejecución desde {INICIO_COHORTE.date()}: {v['Liquidados (evento)']} ya se
+  sin formulación ni no vigentes) que terminaron ejecución desde {INICIO_COHORTE.date()}: {v['Liquidados (evento)']} ya se
   liquidaron y {v['No liquidados al corte (censurados)']} no (datos censurados: se sabe que llevan al menos tantos días sin liquidarse).
 - Un promedio simple de días solo con los liquidados subestimaría el tiempo real, porque deja por
   fuera justo a los proyectos más lentos. Kaplan-Meier y los modelos de supervivencia usan también

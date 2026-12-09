@@ -16,9 +16,9 @@ def estado_hermes_resumido(p: pd.DataFrame) -> pd.Series:
     fase, sub = p["fase_num"], p["subestado"]
     r = pd.Series("Otro", index=p.index, dtype="object")
     r[p["etapa"] == "En formulación"] = "En formulación"
-    r[(fase == 1) & (p["etapa"] == "No vigente")] = "Desistido o no aprobado"
+    r[(fase == 1) & (p["etapa"] == "No vigente")] = "Formulación no vigente"
     r[(fase == 2) & (sub == "En curso")] = "Ejecución"
-    r[(fase == 2) & (sub == "Derogado")] = "Derogado"
+    r[(fase == 2) & (sub != "En curso")] = "Ejecución no vigente (derogado o para liquidar)"
     r[(fase == 3) & (sub == "En curso")] = "Liquidación en proceso"
     r[(fase == 3) & (sub == "Liquidado")] = "Liquidado"
     r[p["codigo_hermes"].isna()] = np.nan
@@ -34,8 +34,9 @@ def clasificar_concordancia(eh: pd.Series, eq: pd.Series) -> pd.Series:
     c[(eh == "Liquidado") & (eq == "ACTIVO")] = "Pendiente Quipu"
     c[abierto & (eq == "LIQUIDADO")] = "Pendiente Hermes"
     c[eh == "En formulación"] = "En formulación con código Quipu"
-    c[eh.isin(["Desistido o no aprobado", "Derogado"]) & (eq == "ACTIVO")] = "No vigente en Hermes, ACTIVO en Quipu"
-    c[eh.isin(["Desistido o no aprobado", "Derogado"]) & (eq != "ACTIVO")] = "No vigente en Hermes"
+    nv = eh.isin(["Formulación no vigente", "Ejecución no vigente (derogado o para liquidar)"])
+    c[nv & (eq == "ACTIVO")] = "No vigente en Hermes, ACTIVO en Quipu"
+    c[nv & (eq != "ACTIVO")] = "No vigente en Hermes"
     c[eq == "X"] = "Quipu en estado X"
     return c
 
@@ -160,7 +161,7 @@ def problemas_registro(d: DatosIntegrados, p: pd.DataFrame) -> pd.DataFrame:
         ("Hermes", "Porcentaje de cumplimiento fuera de [0, 1]",
          int((~h["pct_cumplimiento"].between(0, 1) & h["pct_cumplimiento"].notna()).sum())),
         ("Hermes", "Facultad vacía (se completa con la UAB)", int(h["facultad_vacia"].sum())),
-        ("Cruce", "No vigente en Hermes (derogado o desistido) y ACTIVO en Quipu",
+        ("Cruce", "No vigente en Hermes (fuera del ciclo de vida) y ACTIVO en Quipu",
          int((p["concordancia"] == "No vigente en Hermes, ACTIVO en Quipu").sum())),
         ("Quipu", "Proyectos en estado X", int((q["estado"] == "X").sum())),
         ("Quipu", "Proyectos ACTIVOS con fecha fin vencida", int(activo_vencido.sum())),
@@ -277,7 +278,7 @@ def _indicadores(d: DatosIntegrados, p: pd.DataFrame, cob: dict, conc: dict | No
         ("Proyectos en Hermes (sin pruebas)", f"{len(d.hermes):,}"),
         ("  ... establecidos (ejecución, liquidación o liquidado)", f"{int(d.hermes['establecido'].sum()):,}"),
         ("  ... en formulación", f"{int((d.hermes['etapa'] == 'En formulación').sum()):,}"),
-        ("  ... no vigentes (desistidos, no aprobados o derogados)", f"{int((d.hermes['etapa'] == 'No vigente').sum()):,}"),
+        ("  ... no vigentes (salieron del ciclo de vida)", f"{int((d.hermes['etapa'] == 'No vigente').sum()):,}"),
         ("Proyectos en Quipu (empresa + código)", f"{len(d.quipu):,}"),
         ("Proyectos en ambos sistemas", f"{int((p['origen'] == 'Hermes y Quipu').sum()):,}"),
         ("Quipu de extensión con pareja en Hermes", _pct(fq["proporcion"], fq["ic_inf"], fq["ic_sup"])),
@@ -305,8 +306,8 @@ Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 Se unieron los reportes de Hermes (seguimiento técnico) y Quipu (financiero) con la llave
 empresa + código Quipu, y se midió qué tan completos y coherentes son entre sí.
 - Etapa del proyecto en Hermes: de {v['Proyectos en Hermes (sin pruebas)']} proyectos, {v['  ... establecidos (ejecución, liquidación o liquidado)']} están establecidos
-  (ejecución, liquidación o liquidado), {v['  ... en formulación']} están en formulación y {v['  ... no vigentes (desistidos, no aprobados o derogados)']} ya no están vigentes
-  (desistidos, no aprobados o derogados). Las cifras de cobertura, concordancia y discrepancias
+  (ejecución, liquidación o liquidado), {v['  ... en formulación']} están en formulación y {v['  ... no vigentes (salieron del ciclo de vida)']} ya no están vigentes
+  (salieron del ciclo de vida). Las cifras de cobertura, concordancia y discrepancias
   se calculan solo con los establecidos: los otros no han existido como proyecto en ejecución.
 
 2. COBERTURA DEL CRUCE (hoja cobertura)
@@ -328,7 +329,7 @@ empresa + código Quipu, y se midió qué tan completos y coherentes son entre s
 - Inconsistentes: {v['Proyectos con estado inconsistente (IC 95 %)']}.
   "Pendiente Hermes": liquidado en Quipu pero abierto en Hermes. "Pendiente Quipu": lo contrario.
 - La hoja estados_cruzados muestra todas las etapas solo como descripción. Aparte, hay
-  {n_nv} proyectos no vigentes en Hermes (derogados o desistidos) que siguen ACTIVOS en Quipu:
+  {n_nv} proyectos no vigentes en Hermes (fuera del ciclo de vida) que siguen ACTIVOS en Quipu:
   conviene cerrarlos en Quipu (hoja problemas_registro).
 """
     if disc is not None:

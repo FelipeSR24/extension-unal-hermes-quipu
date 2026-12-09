@@ -239,23 +239,20 @@ def _partir_estado(estado: pd.Series) -> pd.DataFrame:
     })
 
 
-FORMULACION_VIGENTE = {"En curso", "Estudio de mercado finalizado",
-                       "Proyecto firmado por la entidad sin aprobación del consejo"}
-
-
 def etapa_ciclo_vida(fase_num: pd.Series, subestado: pd.Series) -> pd.Series:
-    """Etapa del proyecto en su ciclo de vida:
-    - 'Establecido': ejecución (en curso o para liquidar), liquidación en proceso o liquidado.
-      Son los únicos que existen como proyecto real; los análisis se hacen sobre ellos.
-    - 'En formulación': propuesta aún en trámite; no ha empezado ejecución y puede no concretarse.
-    - 'No vigente': salió del ciclo de vida (desistido, no aceptado, no avalado, no autorizado,
-      no aprobado o derogado)."""
-    e = pd.Series(pd.NA, index=fase_num.index, dtype="object")
-    f1 = fase_num == 1
-    e[f1 & subestado.isin(FORMULACION_VIGENTE)] = "En formulación"
-    e[f1 & ~subestado.isin(FORMULACION_VIGENTE)] = "No vigente"
-    e[fase_num.isin([2, 3])] = "Establecido"
-    e[(fase_num == 2) & (subestado == "Derogado")] = "No vigente"
+    """Etapa del proyecto en su ciclo de vida. Solo cuatro estados siguen dentro del ciclo:
+    - 'En formulación': 1. Formulación & Legalización (sin subestado). Aún no empieza ejecución
+      y puede no concretarse.
+    - 'Establecido': 2. Ejecución, 3. Liquidación y 3. Liquidación - Liquidado (sin subestado,
+      salvo Liquidado). Son los proyectos reales; los análisis se hacen sobre ellos.
+    - 'No vigente': cualquier otro subestado (estudio de mercado finalizado, desistida, no aceptada,
+      no avalada, no autorizado, no aprobado, firmado sin aprobación, derogado, para liquidar).
+      Salió del ciclo de vida y no pasará al siguiente estado."""
+    e = pd.Series("No vigente", index=fase_num.index, dtype="object")
+    en_curso = subestado == "En curso"   # 'En curso' = estado sin subestado
+    e[(fase_num == 1) & en_curso] = "En formulación"
+    e[(fase_num.isin([2, 3]) & en_curso) | ((fase_num == 3) & (subestado == "Liquidado"))] = "Establecido"
+    e[fase_num.isna()] = pd.NA
     return e
 
 

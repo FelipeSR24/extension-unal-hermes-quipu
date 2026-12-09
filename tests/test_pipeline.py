@@ -102,5 +102,5 @@ def test_etapa_ciclo_vida():
     sub = pd.Series(["En curso", "Estudio de mercado finalizado", "Propuesta desistida por el usuario",
                      "En curso", "Derogado", "Para liquidar", "En curso", "Liquidado"])
     assert etapa_ciclo_vida(fase, sub).tolist() == [
-        "En formulación", "En formulación", "No vigente",
-        "Establecido", "No vigente", "Establecido", "Establecido", "Establecido"]
+        "En formulación", "No vigente", "No vigente",
+        "Establecido", "No vigente", "No vigente", "Establecido", "Establecido"]

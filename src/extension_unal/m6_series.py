@@ -65,7 +65,7 @@ class Resultado:
 
 def construir_serie(d: DatosIntegrados) -> tuple[pd.Series, int, str]:
     """Conteo de proyectos establecidos (ejecución, liquidación o liquidado; sin formulación ni
-    derogados) según el mes o trimestre en que inician ejecución."""
+    no vigentes) según el mes o trimestre en que inician ejecución."""
     h = d.hermes
     ej = h[h["establecido"]]
     fin = d.fecha_corte.to_period("M") - 1 - MESES_INCOMPLETOS
@@ -485,7 +485,8 @@ Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 1. QUÉ SE MIDE
 Número de proyectos de extensión que inician ejecución en cada {unidad}, según su fecha de inicio.
 Solo se cuentan proyectos establecidos (en ejecución, en liquidación o liquidados): no entran los
-que están en formulación (no han empezado) ni los desistidos o derogados (salieron del ciclo de vida).
+que están en formulación (no han empezado) ni los que salieron del ciclo de vida (desistidos,
+no aprobados, derogados, etc.).
 Periodo: {y.index[0]} a {y.index[-1]}, {len(y)} observaciones. Promedio: {y.mean():.1f} proyectos por {unidad}.
 - Empieza en 2018 porque 2017 fue el año de implantación de Hermes, con cargas masivas.
 - Termina {MESES_INCOMPLETOS} meses antes del último mes completo: los proyectos más recientes

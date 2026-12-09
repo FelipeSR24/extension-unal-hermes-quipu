@@ -81,9 +81,12 @@ Pruebas: pytest (usan los archivos de data/raw).
 - Las alertas de Hermes tienen problemas de configuración: se usan como dato auxiliar.
 - Se excluyen los registros de "Sede Pruebas".
 - Etapa del ciclo de vida (columna "etapa" en datos_integrados.csv):
-    Establecido     ejecución (en curso o para liquidar), liquidación en proceso o liquidado.
-    En formulación  formulación en curso o estudio de mercado finalizado: aún no empieza.
-    No vigente      desistido, no aceptado, no avalado, no autorizado, no aprobado o derogado.
+    En formulación  "1. Formulación & Legalización" sin subestado: aún no empieza ejecución.
+    Establecido     "2. Ejecución" y "3. Liquidación" sin subestado, y "3. Liquidación - Liquidado".
+    No vigente      cualquier otro subestado (estudio de mercado finalizado, propuesta desistida,
+                    no aceptada o no avalada, prospecto no autorizado, proyecto no aprobado,
+                    aprobado pero no aceptado, firmado sin aprobación, derogado, para liquidar).
+                    Salió del ciclo de vida y no pasará al siguiente estado.
   Los análisis (cobertura, concordancia, discrepancias, supervivencia y series) usan solo los
   establecidos. Las otras etapas solo se describen.
 - Con --sede, el filtro se aplica después de integrar, con la sede de Hermes (o la de Quipu si el
