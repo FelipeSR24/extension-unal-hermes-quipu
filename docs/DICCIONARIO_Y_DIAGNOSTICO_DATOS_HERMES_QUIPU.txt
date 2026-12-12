@@ -595,11 +595,20 @@ Para cada variable: columnas de origen, cálculo, tipo y escala, unidad, categor
       Valores: Segmentos del catálogo UNSPSC
       Usada en: M1
 
-  inicios por mes
-      Origen: FECHA INICIO
-      Cálculo: Número de proyectos establecidos que inician ejecución en el mes.
-      Tipo: Cuantitativa discreta (conteo)
-      Unidad: proyectos por mes
+  valor ejecutado mensual
+      Origen: VALOR PROYECTO; FECHA INICIO; FECHA FIN EJECUCION (Hermes); IPC del DANE
+      Cálculo: Valor del proyecto / días de ejecución x días del proyecto en el mes, sumado
+        sobre los proyectos activos; multiplicado por IPC(último mes) / IPC(mes).
+      Tipo: Cuantitativa continua (razón)
+      Unidad: millones de pesos constantes del último mes de la serie
       Valores: >= 0
+      Usada en: M6
+
+  ipc
+      Origen: IPC total nacional, DANE (Índices - Serie de empalme, base dic. 2018 = 100)
+      Cálculo: Leído del archivo anex-IPC-Indices-<mes><año>.xlsx.
+      Tipo: Cuantitativa continua (índice)
+      Unidad: índice
+      Valores: > 0
       Usada en: M6
 

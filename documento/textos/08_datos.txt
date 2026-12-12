@@ -1,0 +1,8 @@
+%% Descripción de los datos y su fuente (pauta 8). La tabla de proyectos por sistema se agrega sola debajo.
+Los datos provienen de los sistemas de información institucionales de la Universidad Nacional de Colombia, exportados con corte al {{corte}}:
+- Hermes Extensión, reporte de proyectos a nivel nacional: una fila por proyecto con su modalidad, estado, fechas (inicio, fin de ejecución, liquidación), valor, director, entidad contratante y unidad.
+- Quipu (Sistema de Gestión Financiera), un archivo por sede (falta el de Tumaco): una fila por proyecto y fuente de financiación, con estado financiero y fechas.
+- Registro Único de Proponentes (RUP) en Hermes: contratos certificables con su clasificación UNSPSC.
+- Consolidado de alertas de Hermes: eventos de alerta generados durante la ejecución.
+- Índice de Precios al Consumidor del DANE (serie de empalme, base diciembre de 2018 = 100), para expresar el valor en pesos constantes.
+De los {{n_hermes}} proyectos de Hermes, {{n_establecidos}} están establecidos, {{n_formulacion}} en formulación y {{n_no_vigentes}} ya no están vigentes. Quipu aporta {{n_quipu}} proyectos y {{n_ambos}} están en ambos sistemas. Los datos personales de los directores se reemplazaron por códigos (D0001, D0002, ...).

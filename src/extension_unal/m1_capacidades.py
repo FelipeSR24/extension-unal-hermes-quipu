@@ -30,7 +30,6 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from scipy import stats
 
 from .estadistica import chi_cuadrado
 from .integracion import DatosIntegrados
@@ -267,6 +266,9 @@ def residuos_ajustados(t: pd.DataFrame) -> pd.DataFrame:
     fr, fc = t.sum(axis=1).values[:, None] / n, t.sum(axis=0).values[None, :] / n
     e = fr * fc * n
     return pd.DataFrame((t.values - e) / np.sqrt(e * (1 - fr) * (1 - fc)), index=t.index, columns=t.columns)
+
+
+SALTO = "\n"   # salto de línea para f-strings anidados (Python 3.11 no admite la barra invertida en ellos)
 
 
 def umbral_bonferroni(celdas: int, alfa: float = 0.05) -> float:
@@ -524,7 +526,7 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
   aparecen en el mapa como puntos suplementarios: se ubican según su perfil, pero no definen los ejes.
 """ if ca['suplementarias'] is not None else "") + f"""- Cada contrato cuenta una vez, con su segmento principal ({int(t.values.sum())} contratos en la tabla).
 - Chi-cuadrado de independencia: chi2 = {prueba['chi2']:.0f}, gl = {prueba['gl']}, p = {prueba['p_valor']:.4f}.
-  {f"El {prueba['pct_celdas_esperado_menor_5']:.0f} % de las celdas tiene frecuencia esperada menor que 5 (regla de Cochran: máximo 20 %), así que\n  se calculó también el p-valor por Monte Carlo (2.000 permutaciones): p = {prueba['p_valor_monte_carlo']:.4f}." if prueba['pct_celdas_esperado_menor_5'] > 20 else ''}
+  {f"El {prueba['pct_celdas_esperado_menor_5']:.0f} % de las celdas tiene frecuencia esperada menor que 5 (regla de Cochran: máximo 20 %), así que{SALTO}  se calculó también el p-valor por Monte Carlo (2.000 permutaciones): p = {prueba['p_valor_monte_carlo']:.4f}." if prueba['pct_celdas_esperado_menor_5'] > 20 else ''}
   {'El tipo de servicio depende de la facultad: cada una tiene un perfil propio.' if prueba['p_valor'] < 0.05 else 'No hay evidencia de que el servicio dependa de la facultad.'}
   V de Cramér = {prueba['v_cramer']:.2f} (fuerza de la asociación: 0 = ninguna, 1 = total).
 - Residuo ajustado > 1,96: la facultad contrata ese segmento más de lo que indicaría su tamaño

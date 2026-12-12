@@ -339,3 +339,11 @@ def test_leer_ipc():
     ipc = leer_ipc(rutas)
     assert abs(ipc[pd.Period("2018-12", "M")] - 100) < 0.01     # base diciembre 2018 = 100
 
+
+
+def test_formato_numeros_documento():
+    """El documento escribe los números en formato colombiano sin dañar los que ya lo están."""
+    from extension_unal.documento import a_espanol, num
+    assert num(14466) == "14.466" and num(0.7912, 2) == "0,79" and num(9.5, 1) == "9,5"
+    assert a_espanol("14,466 proyectos; kappa 0.79 (0.77 a 0.81)") == "14.466 proyectos; kappa 0,79 (0,77 a 0,81)"
+    assert a_espanol("O/E = 1,20; 24.394 millones; desde 2018-01-01") == "O/E = 1,20; 24.394 millones; desde 2018-01-01"

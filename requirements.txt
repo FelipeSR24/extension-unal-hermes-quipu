@@ -9,3 +9,4 @@ networkx>=3.2
 matplotlib>=3.8
 ipykernel>=6.29
 pytest>=8
+python-docx>=1.1

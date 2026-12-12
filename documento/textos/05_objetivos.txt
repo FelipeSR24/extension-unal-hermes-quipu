@@ -1,0 +1,10 @@
+## Objetivo general
+Caracterizar y anticipar el tiempo de liquidación de los proyectos de extensión de la Universidad Nacional de Colombia a partir de la integración de los sistemas Hermes y Quipu.
+
+## Objetivos específicos
+- Integrar Hermes, Quipu, el RUP y las alertas de Hermes, y evaluar la cobertura y la concordancia entre los sistemas (M0).
+- Describir, como análisis exploratorio, el portafolio, los clientes y la especialización de las facultades (M1) y la red de colaboración entre directores y entidades (M2).
+- Estimar el tiempo hasta la liquidación y la proporción de proyectos liquidados dentro del plazo normativo, e identificar los factores asociados con la demora mediante análisis de supervivencia (M3).
+- Comparar sedes, facultades, directores y entidades contratantes en el cumplimiento del plazo, ajustando por el tipo de proyectos que manejan (M4).
+- Construir y validar en el tiempo un modelo que pronostique, al inicio de cada proyecto, la categoría del semáforo del PIMRE en que se liquidará (M5).
+- Modelar la serie mensual del valor ejecutado en pesos constantes y estimar el efecto del aislamiento de 2020 mediante la metodología Box-Jenkins con análisis de intervención (M6).

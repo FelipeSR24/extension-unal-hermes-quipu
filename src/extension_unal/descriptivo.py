@@ -253,7 +253,7 @@ def lectura(desc: dict) -> str:
   también a los {int((b['evento'] == 0).sum())} no liquidados, es {km['mediana']:.0f} días. La diferencia muestra por qué se usa
   análisis de supervivencia (figura 2).
 - Correlación de Spearman (no exige normalidad): """ + "; ".join(
-        f"{x.variables}: rho = {x.rho_spearman:.2f}" for x in r.itertuples()) + f""".
+        f"{x.variables}: rho = {x.rho_spearman:.2f}" for x in r.itertuples()) + """.
 - Columnas con más faltantes: """ + "; ".join(f"{x.columna_original} {x._4:.0f} %" for x in f.itertuples()) + """.
   Las categóricas con faltantes se conservan como categoría "Sin dato" para no perder proyectos;
   esa categoría no se interpreta.

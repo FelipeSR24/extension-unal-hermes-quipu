@@ -14,6 +14,14 @@ Dos escalas, como en la matriz:
 - ALERTA LIQUIDACIÓN QUIPU: desde FECHA LIQUIDACION QUIPU (Hermes), que es el plazo normativo
   para liquidar: fin + 60 días (proyectos sin contrato, abiertos al público) o fin + 6 meses
   (proyectos con entidad contratante).
+Fundamento del plazo:
+- Con entidad contratante: la Ley 1150 de 2007, art. 11, da 4 meses para la liquidación de mutuo
+  acuerdo y 2 meses más para la unilateral (6 meses); la Circular conjunta 005 de 2026 de la
+  Dirección Nacional de Extensión, Innovación y Propiedad Intelectual y la Gerencia Nacional
+  Financiera y Administrativa (18 de febrero de 2026) reitera los 4 meses del mutuo acuerdo.
+- Sin entidad contratante (iniciativas institucionales: educación continua abierta, servicios de
+  laboratorio): la misma circular fija la duración en Quipu como el plazo de ejecución más 2 meses
+  para la liquidación interna (60 días).
 """
 
 from __future__ import annotations

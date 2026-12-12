@@ -23,6 +23,7 @@ completo = [
     "networkx>=3.2",
     "matplotlib>=3.8",
     "ipykernel>=6.29",  # ejecutar los cuadernos por celdas en VS Code
+    "python-docx>=1.1",  # documento final en Word (extension_unal.documento)
 ]
 dev = ["pytest>=8"]
 

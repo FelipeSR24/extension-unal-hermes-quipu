@@ -41,8 +41,8 @@ import statsmodels.api as sm
 
 from .estadistica import embudo, hosmer_lemeshow, limites_embudo, limites_embudo_exactos, wilson
 from .integracion import DatosIntegrados
-from .m3_supervivencia import NOMBRES, _diseno, construir_poblacion
-from .semaforo import CORTAS, DIAS_MES, distribucion_km
+from .m3_supervivencia import _diseno, construir_poblacion
+from .semaforo import DIAS_MES, distribucion_km
 
 N_MIN = 10               # proyectos mínimos para clasificar a un actor
 # Tipo de proyecto (nada que dependa del actor). El plazo (60 días o 6 meses) entra porque el
@@ -390,7 +390,7 @@ tiempo más o menos de lo que se esperaría, dado el tipo de proyectos que manej
   (estandarización indirecta; Spiegelhalter, 2005).
 """ + ("- Con una sede, el modelo se ajusta solo con sus proyectos: lo esperado es el comportamiento\n"
        "  de la propia sede, y se comparan sus facultades, directores y entidades entre sí.\n"
-       if d.sede else "") + f"""- Para cada actor: O = proyectos liquidados a tiempo, E = suma de sus probabilidades esperadas.
+       if d.sede else "") + """- Para cada actor: O = proyectos liquidados a tiempo, E = suma de sus probabilidades esperadas.
   O/E = 1,20 significa 20 % más proyectos a tiempo de lo esperado; O/E = 0,80, 20 % menos.
 - Factores del tipo de proyecto con efecto significativo (razón de odds, OR < 1 = menos probable
   liquidar dentro del plazo):

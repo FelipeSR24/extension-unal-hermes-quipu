@@ -557,7 +557,9 @@ Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 - Liquidados a los 6, 12 y 24 meses: {tot['liquidado_6m_%']:.0f} %, {tot['liquidado_12m_%']:.0f} % y {tot['liquidado_24m_%']:.0f} %.
 - Dentro del plazo normativo: {pt['a_tiempo_IC95']}, entre {pt['proyectos_con_plazo_vencido']} proyectos cuyo plazo
   ya venció (hoja plazo). El plazo de cada proyecto es FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION
-  de Hermes: 60 días si no hay contrato (cursos abiertos) o 6 meses si hay entidad contratante.
+  de Hermes: 60 días si no hay contrato (cursos abiertos) o 6 meses si hay entidad contratante
+  (Ley 1150 de 2007, art. 11: 4 meses de mutuo acuerdo + 2 de liquidación unilateral; Circular
+  conjunta 005 de 2026 de la UNAL: 2 meses de liquidación interna sin entidad contratante).
 
 3b. SEMÁFORO PIMRE AL LIQUIDAR (hoja semaforo)
 - Con las mismas categorías de la Matriz de Seguimiento (meses vencidos = días / 30 desde la

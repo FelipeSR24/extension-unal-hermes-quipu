@@ -1,0 +1,8 @@
+%% Portada. Primera línea: título. Las demás se centran debajo. Revise y ajuste.
+Tiempo de liquidación de los proyectos de extensión de la Universidad Nacional de Colombia: integración de Hermes y Quipu, análisis de supervivencia, alerta temprana y serie de tiempo del valor ejecutado
+Felipe Sandoval Ramírez
+Trabajo Final de la Especialización en Estadística
+Facultad de Ciencias Exactas y Naturales
+Universidad Nacional de Colombia, Sede Manizales
+Datos con corte al {{corte}}
+Diciembre de 2026

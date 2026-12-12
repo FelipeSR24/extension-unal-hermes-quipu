@@ -1,0 +1,5 @@
+- Una aplicación web (Streamlit) sobre el mismo paquete, para que cada sede consulte sus indicadores y el pronóstico de sus proyectos vigentes.
+- Un modelo multiestado que siga al proyecto por todas las etapas (formulación, ejecución, liquidación) y no solo por la liquidación.
+- Validación con origen móvil de la serie de tiempo y de la alerta temprana, para medir la estabilidad del pronóstico en varios años.
+- Intervalos de pronóstico por bootstrap de residuos en la serie de tiempo, que no suponen normalidad.
+- Incorporar el Quipu de Tumaco y repetir el análisis con cada nuevo corte de los sistemas.

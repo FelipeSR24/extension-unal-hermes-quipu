@@ -806,7 +806,7 @@ def paso_identificacion(sr: Serie, desc: Descripcion, cache: Path | None = None)
 
 def _identificar(sr: Serie, desc: Descripcion) -> Identificacion:
     """4-5. Ciclo de Box-Jenkins: diferenciación, identificación, estimación y diagnóstico.
-      - D inicial por fuerza estacional STL (> 0.64); d por ADF y KPSS.
+      - D inicial por fuerza estacional STL (> 0,64, como nsdiffs); d por ADF y Phillips-Perron al 1 %.
       - Elección entre modelos con residuos blancos: el más simple a 2 unidades o menos del menor
         AICc (función elegir).
       - Si sin D el AR estacional tiene IC que incluye 1: raíz unitaria estacional -> D = 1.
@@ -835,13 +835,16 @@ def _identificar(sr: Serie, desc: Descripcion) -> Identificacion:
         return _ajustar(z[ent].values, X[ent], eleg["orden"], eleg["estacional"])
 
     deterministica = False
+    # Umbral de nsdiffs (paquete forecast de R, prueba "seas"): diferencia estacional si la fuerza
+    # estacional de Wang, Smith y Hyndman (2006) supera 0,64, valor que minimizó el MASE de
+    # auto.arima en las competencias M3 y M4 (documentación de forecast::nsdiffs).
     D = 1 if f_est > 0.64 else 0
     X, nombres_x = matriz_exog(y.index, x, s, False)
     d_, z_dif, p_niv = diferencias(z, D, "serie transformada" + (" con diferencia estacional" if D else ""))
     cand = buscar_modelos(z[ent].values, X[ent], s, d_, D)
     eleg = elegir(cand)
     ruta.append({"paso": 1, "especificacion": f"D = {D}, d = {d_}", "modelo_elegido": eleg["modelo"],
-                 "criterio": f"Fuerza estacional STL = {f_est:.2f} (umbral 0,64); {texto_raiz(p_niv)}"})
+                 "criterio": f"Fuerza estacional STL = {f_est:.2f} (umbral 0,64 de nsdiffs; Wang, Smith y Hyndman, 2006); {texto_raiz(p_niv)}"})
     if D == 0 and eleg["estacional"][0] > 0:
         sar, li, ls = _coef(ajustar_ent(eleg, X), "ar.S.L%d" % s)
         ruta[-1]["resultado"] = f"AR estacional = {sar:.2f} (IC 95 %: {li:.2f} a {ls:.2f})"
@@ -1072,7 +1075,7 @@ def paso_perfil_anual(sr: Serie, desc: Descripcion, ident: Identificacion, final
     determinística y sin diferencia regular)."""
     if not (ident.deterministica and ident.d == 0):
         return None
-    y, x, s, lam, res, coef = sr.y, sr.x, sr.s, desc.lam, final.res, final.coef
+    y, x, s, lam, coef = sr.y, sr.x, sr.s, desc.lam, final.coef
     # Regresión con errores ARMA: la constante es la media del proceso en el periodo de referencia
     mu = coef.loc[coef["parametro"] == "constante", "estimacion"].iloc[0]
     ef = [0.0] + coef[coef["parametro"].str.contains("frente a")]["estimacion"].tolist()

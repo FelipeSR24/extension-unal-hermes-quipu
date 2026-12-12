@@ -112,6 +112,23 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
 
 Pruebas: pytest (usan los archivos de data/raw).
 
+3.0 DOCUMENTO FINAL EN WORD
+---------------------------
+Después de ejecutar el análisis:
+    pip install python-docx                       (una vez; ya está en requirements.txt)
+    python -m extension_unal.documento            (usa la carpeta de resultados más reciente)
+Escribe outputs/<corte>_NACIONAL/Trabajo_Final.docx con las 12 pautas del Trabajo Final:
+- Las secciones que redacta el autor están en documento/textos/*.txt (portada, resumen,
+  introducción, justificación, objetivos, metodología, referente teórico, datos, conclusiones,
+  anexo, trabajos futuros y bibliografía). Las cifras se escriben como {{clave}} y se llenan con el
+  último análisis, así el texto nunca queda desactualizado. Las líneas que empiezan por %% son
+  notas para el autor y no salen en el documento.
+- La aplicación se arma sola: datos, diccionario, análisis descriptivo y, por módulo, la lectura,
+  las tablas editadas (formato colombiano) y las figuras, numeradas con título y nota (APA 7).
+- Al abrirlo en Word: clic derecho sobre la tabla de contenido > Actualizar campo.
+- Las referencias marcadas [verificar] en 12_bibliografia.txt se revisan antes de entregar.
+
+
 3.1 EJECUTAR POR CELDAS (como los chunks de RStudio o las celdas de Colab)
 --------------------------------------------------------------------------
 La carpeta notebooks/ tiene un cuaderno por módulo. Son archivos .py divididos en celdas con
@@ -208,10 +225,12 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
         m5_alerta.py          módulo M5
         m6_series.py          módulo M6
         reporte.py            salida a Excel
+        documento.py          documento final en Word (pautas 1 a 12)
         __main__.py           punto de entrada
     notebooks/                cuadernos por celdas de cada módulo (ver 3.1)
     tests/                    pruebas
-    docs/                     diccionario de datos, diagnóstico y revisión metodológica
+    docs/                     diccionario de datos, diagnóstico y revisiones
+    documento/textos/         textos del autor para el documento final (con {{cifras}})
     data/raw/                 archivos de entrada (no se versionan)
     outputs/                  resultados (no se versionan)
 
