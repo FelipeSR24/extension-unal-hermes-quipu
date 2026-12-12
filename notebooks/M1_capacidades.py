@@ -4,6 +4,7 @@
 # La última celda guarda el Excel, las figuras y la lectura en outputs/.
 
 # %% Configuración e integración
+# Configuración e integración
 # Para qué: leer config.toml e integrar los archivos (tarda unos segundos).
 # SEDE = "" analiza toda la universidad; por ejemplo SEDE = "MANIZALES" analiza una sede.
 from pathlib import Path
@@ -29,6 +30,7 @@ cfg = cargar_config(RAIZ / "config.toml", sede=SEDE)
 d = cargar_e_integrar(cfg)
 
 # %% Paso 1. Bases
+# Paso 1. Bases
 # Para qué: proyectos Hermes establecidos desde 2018 con su valor en SMMLV del año de inicio,
 # tipo de servicio y tipo de entidad; y contratos RUP con su segmento UNSPSC.
 h, r = m1.paso_bases(d)
@@ -36,6 +38,7 @@ print(f"Hermes: {len(h)} proyectos. RUP: {r['id_contrato'].nunique()} contratos,
 display(h[["servicio", "tipo_entidad", "valor_smmlv"]].describe(include="all").T)
 
 # %% Paso 2. Portafolio: qué se vende y cuánto vale
+# Paso 2. Portafolio: qué se vende y cuánto vale
 # Para qué: comparar la participación de cada tipo de servicio en número de proyectos y en valor.
 port = m1.paso_portafolio(h)
 display(port)
@@ -43,10 +46,12 @@ m1.fig_portafolio(port)
 plt.show()
 
 # %% Paso 3. Clientes: tipo de entidad
+# Paso 3. Clientes: tipo de entidad
 # Para qué: ver qué tipo de entidad aporta el valor y qué servicios le compra a la universidad.
 display(m1.paso_clientes(h))
 
 # %% Paso 4. Concentración del valor (Gini con bootstrap, HHI, curva de Lorenz)
+# Paso 4. Concentración del valor (Gini con bootstrap, HHI, curva de Lorenz)
 # Para qué: medir si el valor depende de pocas entidades o de pocos directores.
 conc, ent, dire = m1.paso_concentracion(h)
 display(conc)
@@ -54,6 +59,7 @@ m1.fig_lorenz(ent, dire, conc)
 plt.show()
 
 # %% Paso 5. Entidades y directores principales
+# Paso 5. Entidades y directores principales
 # Para qué: identificar los clientes de mayor valor y la capacidad de los directores (con código).
 top_ent, info_ent = m1.paso_entidades(h)
 print(info_ent)
@@ -63,6 +69,7 @@ print(info_dir)
 display(top_dir)
 
 # %% Paso 6. Especialización: chi-cuadrado y análisis de correspondencias
+# Paso 6. Especialización: chi-cuadrado y análisis de correspondencias
 # Para qué: probar si el tipo de servicio (segmento UNSPSC) depende de la facultad, ver qué
 # combinaciones están por encima de lo esperado y resumir la tabla en un mapa de dos dimensiones.
 minimo = m1.MIN_FILA_CA_SEDE if d.sede else m1.MIN_FILA_CA  # unidades que definen los ejes
@@ -77,6 +84,7 @@ if ca is not None:
     plt.show()
 
 # %% Guardar resultados
+# Guardar resultados
 # Para qué: escribir el Excel, las figuras y la lectura en outputs/ (los mismos archivos que la
 # ejecución completa).
 carpeta = cfg.salidas / f"{d.fecha_corte:%Y%m%d}_{cfg.etiqueta}" / "M1_capacidades"

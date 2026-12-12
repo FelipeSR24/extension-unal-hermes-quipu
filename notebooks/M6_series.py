@@ -5,6 +5,7 @@
 # La última celda guarda el Excel, las figuras y la lectura en outputs/.
 
 # %% Configuración e integración
+# Configuración e integración
 # Para qué: leer config.toml e integrar los archivos (tarda unos segundos).
 # SEDE = "" analiza toda la universidad (y grafica cada sede); con una sede se modela esa sede.
 # Requiere en data/raw el archivo del IPC del DANE (anex-IPC-Indices-<mes><año>.xlsx).
@@ -31,6 +32,7 @@ cfg = cargar_config(RAIZ / "config.toml", sede=SEDE)
 d = cargar_e_integrar(cfg)
 
 # %% Paso 1. Construcción de la serie
+# Paso 1. Construcción de la serie
 # Para qué: repartir el valor de cada proyecto establecido por días entre su inicio y su fin de
 # ejecución, sumar por mes, deflactar con el IPC (pesos constantes del último mes) y marcar la
 # intervención. Empieza en enero de 2017: el registro en Hermes es obligatorio desde 2015
@@ -47,6 +49,7 @@ if sr.info["por_sede"] is not None:
     plt.show()
 
 # %% Paso 2. Transformación, tendencia y estacionalidad
+# Paso 2. Transformación, tendencia y estacionalidad
 # Para qué: estabilizar la varianza (Box-Cox), separar tendencia y estacionalidad (STL) y probar
 # si los meses del año difieren (Kruskal-Wallis).
 desc = m6.paso_descripcion(sr)
@@ -57,6 +60,7 @@ m6.fig_stl(desc, sr.y)
 plt.show()
 
 # %% Paso 3. Identificación Box-Jenkins
+# Paso 3. Identificación Box-Jenkins
 # Para qué: decidir las diferencias (D estacional, d regular) y elegir el modelo por AICc entre
 # los que dejan residuos sin autocorrelación. La tabla 'ruta' muestra cada decisión y su criterio.
 ident = m6.paso_identificacion(sr, desc)
@@ -67,12 +71,14 @@ m6.fig_fac(ident, sr.s)
 plt.show()
 
 # %% Paso 4. Validación fuera de muestra
+# Paso 4. Validación fuera de muestra
 # Para qué: estimar sin el último año, pronosticarlo y comparar el error con dos referencias
 # (ingenuo estacional y Holt-Winters).
 val = m6.paso_validacion(sr, desc, ident)
 display(val.comparacion)
 
 # %% Paso 5. Modelo final y diagnóstico de residuos
+# Paso 5. Modelo final y diagnóstico de residuos
 # Para qué: estimar con toda la serie (errores estándar robustos) y verificar que los residuos no
 # tengan autocorrelación (Ljung-Box), además de revisar normalidad y varianza constante.
 final = m6.paso_modelo_final(sr, desc, ident)
@@ -85,6 +91,7 @@ m6.fig_residuos(final, sr.s)
 plt.show()
 
 # %% Paso 6. Año típico y pronóstico
+# Paso 6. Año típico y pronóstico
 # Para qué: proyectos esperados en cada mes de un año sin pandemia, y pronóstico del próximo año
 # con intervalos de 80 % y 95 %.
 perfil = m6.paso_perfil_anual(sr, desc, ident, final)
@@ -96,6 +103,7 @@ m6.fig_pronostico(sr.y, val, pron)
 plt.show()
 
 # %% Guardar resultados
+# Guardar resultados
 # Para qué: escribir el Excel, las 5 figuras y la lectura en outputs/ (los mismos archivos que la
 # ejecución completa; vuelve a calcular todo, por eso tarda unos segundos).
 carpeta = cfg.salidas / f"{d.fecha_corte:%Y%m%d}_{cfg.etiqueta}" / "M6_series"

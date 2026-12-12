@@ -5,6 +5,7 @@
 # La última celda guarda el Excel y la lectura en outputs/, igual que `python -m extension_unal`.
 
 # %% Configuración e integración
+# Configuración e integración
 # Para qué: leer config.toml e integrar los archivos (tarda unos segundos).
 # SEDE = "" analiza toda la universidad; por ejemplo SEDE = "MANIZALES" analiza una sede.
 from pathlib import Path
@@ -31,6 +32,7 @@ MARGEN = cfg.calidad.get("margen_error", 0.05)
 d = cargar_e_integrar(cfg)
 
 # %% Paso 1. Preparar: estado resumido y concordancia de cada proyecto
+# Paso 1. Preparar: estado resumido y concordancia de cada proyecto
 # Para qué: resumir el estado de Hermes y clasificar si coincide con el de Quipu.
 # Solo los proyectos establecidos tienen una regla de concordancia.
 p = m0.preparar(d)
@@ -38,33 +40,39 @@ cruzados = p[p["origen"] == "Hermes y Quipu"]
 display(cruzados["concordancia"].value_counts().rename("proyectos").to_frame())
 
 # %% Paso 2. Cobertura del cruce (IC de Wilson)
+# Paso 2. Cobertura del cruce (IC de Wilson)
 # Para qué: medir qué porcentaje de proyectos de cada sistema encuentra su pareja en el otro.
 cob = m0.cobertura(p, CONFIANZA)
 display(m0.tabla_cobertura(cob))
 
 # %% Paso 3. Concordancia de estados (kappa de Cohen)
+# Paso 3. Concordancia de estados (kappa de Cohen)
 # Para qué: medir el acuerdo entre sistemas sobre si el proyecto está liquidado, descontando el azar.
 conc = m0.concordancia(p, CONFIANZA)
 display(conc["estados_cruzados"])
 display(m0.tabla_concordancia(conc))
 
 # %% Paso 4. Discrepancias por sede (IC de Wilson y chi-cuadrado)
+# Paso 4. Discrepancias por sede (IC de Wilson y chi-cuadrado)
 # Para qué: comparar entre sedes el porcentaje de estado inconsistente, fecha de inicio distinta
 # y director distinto, y probar si la sede se asocia con cada discrepancia.
 disc = m0.discrepancias(p, CONFIANZA)
 display(m0.tabla_discrepancias(disc))
 
 # %% Paso 5. Problemas de registro
+# Paso 5. Problemas de registro
 # Para qué: contar errores de digitación o de configuración en cada sistema.
 display(m0.problemas_registro(d, p))
 
 # %% Paso 6. Muestra de auditoría (asignación de Neyman)
+# Paso 6. Muestra de auditoría (asignación de Neyman)
 # Para qué: calcular cuántos expedientes revisar por sede para estimar la tasa real de
 # inconsistencia con el margen de error y la confianza de config.toml.
 aud = m0.muestra_auditoria(p, MARGEN, CONFIANZA, cfg.semilla)
 display(aud["plan_muestra_auditoria"])
 
 # %% Paso 7. Diccionario de variables y análisis descriptivo (pauta 8 del Trabajo Final)
+# Paso 7. Diccionario de variables y análisis descriptivo (pauta 8 del Trabajo Final)
 # Para qué: documentar cada variable de análisis (origen, cálculo, escala, unidad, categorías) y
 # describir la población de M3 a M5: medidas de resumen, asimetría, atípicos (Tukey), frecuencias,
 # faltantes y correlaciones de Spearman. Se usa la mediana porque el valor es muy asimétrico.
@@ -76,6 +84,7 @@ for k in ("numericas", "categoricas", "faltantes", "correlaciones"):
     display(desc[k])
 
 # %% Guardar resultados
+# Guardar resultados
 # Para qué: escribir el Excel y la lectura en outputs/ (los mismos archivos que la ejecución completa).
 carpeta = cfg.salidas / f"{d.fecha_corte:%Y%m%d}_{cfg.etiqueta}" / "M0_calidad"
 tablas, texto = m0.ejecutar(d, confianza=CONFIANZA, margen=MARGEN, semilla=cfg.semilla, carpeta=carpeta)

@@ -5,6 +5,7 @@
 # La última celda guarda el Excel, las figuras, la lectura y la llave confidencial en outputs/.
 
 # %% Configuración e integración
+# Configuración e integración
 # Para qué: leer config.toml e integrar los archivos (tarda unos segundos).
 # SEDE = "" compara sedes, facultades, directores y entidades de toda la universidad;
 # con una sede (por ejemplo "MANIZALES") se comparan sus facultades, directores y entidades.
@@ -31,6 +32,7 @@ cfg = cargar_config(RAIZ / "config.toml", sede=SEDE)
 d = cargar_e_integrar(cfg)
 
 # %% Paso 1. Población, actores e indicadores
+# Paso 1. Población, actores e indicadores
 # Para qué: tomar la población de M3, asignar a cada proyecto su sede, facultad, director
 # (con código) y entidad, y calcular los dos indicadores (1 = liquidado a tiempo).
 df, conteo, llave = m4.paso_poblacion(d)
@@ -42,6 +44,7 @@ for nivel in m4.niveles_activos(d):
     print(f"  {m4.NIVELES[nivel]}: {(n >= m4.N_MIN).sum()} de {len(n)}")
 
 # %% Paso 2. Ajuste por tipo de proyecto (regresión logística)
+# Paso 2. Ajuste por tipo de proyecto (regresión logística)
 # Para qué: calcular la probabilidad esperada de cada proyecto según modalidad, valor, duración,
 # año (categórico) y plazo normativo, sin incluir a ningún actor. Razón de odds < 1: menos probable
 # liquidar dentro del plazo. Se revisan los supuestos: AUC, Hosmer-Lemeshow, VIF y eventos por
@@ -54,6 +57,7 @@ display(pd.DataFrame([coef.attrs["diagnostico"]]))
 display(coef.attrs["deciles"])
 
 # %% Paso 3. Observado / esperado y gráfico de embudo por nivel
+# Paso 3. Observado / esperado y gráfico de embudo por nivel
 # Para qué: comparar a cada actor con lo esperado para sus proyectos y clasificarlo con los
 # límites de 95 % y 99,8 %. La línea roja amplía los límites por sobredispersión.
 resultados = {}
@@ -67,16 +71,19 @@ for nivel in m4.niveles_activos(d):
         plt.show()
 
 # %% Paso 4. Tablas por nivel
+# Paso 4. Tablas por nivel
 # Para qué: ver, para cada actor clasificable, observado (IC de Wilson), esperado, O/E (IC 95 %),
 # tasa ajustada y clase. Cambie NIVEL para ver otro: "sede", "facultad", "director" o "entidad".
 NIVEL = "facultad"
 display(m4.tabla_salida(resultados[NIVEL][0]))
 
 # %% Paso 5. Semáforo PIMRE por actor
+# Paso 5. Semáforo PIMRE por actor
 # Para qué: ver en qué categoría del semáforo terminan liquidándose los proyectos de cada sede y facultad.
 display(m4.paso_semaforo_actor(df, d))
 
 # %% Guardar resultados
+# Guardar resultados
 # Para qué: escribir el Excel (ambos indicadores), las figuras, la lectura y la llave de directores
 # en outputs/ (los mismos archivos que la ejecución completa). La llave es confidencial.
 carpeta = cfg.salidas / f"{d.fecha_corte:%Y%m%d}_{cfg.etiqueta}" / "M4_indicadores"
