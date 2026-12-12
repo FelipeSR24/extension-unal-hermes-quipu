@@ -99,9 +99,13 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
   M6_series/
       M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
       M6_series.xlsx          serie (valor corriente, IPC y valor constante), valor por sede,
-                              preparación, identificación, coeficientes, diagnóstico,
+                              preparación, raíz unitaria (ADF, Phillips-Perron, KPSS),
+                              identificación, candidatos, coeficientes, diagnóstico (supuestos:
+                              no autocorrelación, estacionariedad, normalidad, homocedasticidad),
                               validación, perfil anual y pronóstico
-      1_serie.png ... 5_pronostico.png, 6_valor_por_sede.png (solo nacional)
+      1_serie.png ... 5_pronostico.png, 6_valor_por_sede.png (solo nacional),
+      7_media_varianza.png, 8_subseries_por_periodo.png, 9_validacion_supuestos.png
+                              (histograma, residuo rezagado, CUSUMSQ, observado y ajustado)
 
 Pruebas: pytest (usan los archivos de data/raw).
 

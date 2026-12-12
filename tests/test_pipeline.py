@@ -57,10 +57,45 @@ def test_m0_corre(nacional):
 @requiere_datos
 def test_m6_corre(nacional, tmp_path):
     r = m6_series.ejecutar(nacional, tmp_path)
-    assert len(r.figuras) == 6            # 5 del modelo + valor por sede (alcance nacional)
+    assert len(r.figuras) == 9            # 5 del modelo + valor por sede + 3 de validación del curso
     assert (r.tablas["pronostico"]["pronostico"] >= 0).all()
+    diag = r.tablas["diagnostico"].set_index("prueba")
     # Los residuos del modelo final no deben tener autocorrelación
-    assert r.tablas["diagnostico"]["p_valor"].iloc[0] > 0.05
+    assert (diag.filter(like="Ljung-Box", axis=0)["p_valor"] > 0.05).all()
+    # Coeficientes AR y MA significativos y raíces lejos del círculo unitario (lo exige elegir)
+    coef = r.tablas["coeficientes"]
+    assert (coef[coef["parametro"].str.startswith(("ar.", "ma."))]["p_valor"] < 0.05).all()
+    assert {"raiz_unitaria", "candidatos"} <= set(r.tablas)
+
+
+def test_phillips_perron_y_harvey():
+    """Phillips-Perron detecta la raíz unitaria de una caminata aleatoria y no la de un AR(1)
+    estacionario; la F de Harvey no rechaza con varianza constante y sí cuando la varianza crece."""
+    import numpy as np
+    from extension_unal.m6_series import f_harvey, phillips_perron
+    rng = np.random.default_rng(1)
+    e = rng.standard_normal(300)
+    caminata = np.cumsum(e)
+    ar1 = np.zeros(300)
+    for t in range(1, 300):
+        ar1[t] = 0.5 * ar1[t - 1] + e[t]
+    assert phillips_perron(caminata, "c")[1] > 0.10
+    assert phillips_perron(ar1, "c")[1] < 0.01
+    assert f_harvey(e)[1] > 0.05
+    assert f_harvey(e * np.linspace(1, 4, 300))[1] < 0.01
+
+
+def test_subconjuntos_recupera_rezagos():
+    """Con un MA en el rezago 5 y un AR en el 1, la búsqueda por subconjuntos los encuentra."""
+    import numpy as np
+    from extension_unal.m6_series import subconjuntos_arma
+    rng = np.random.default_rng(7)
+    e = rng.standard_normal(400)
+    y = np.zeros(400)
+    for t in range(5, 400):
+        y[t] = 0.6 * y[t - 1] + e[t] + 0.7 * e[t - 5]
+    mejores = subconjuntos_arma(y, np.zeros((400, 1)), 12, 0, max_terminos=3, mejores=3)
+    assert any(1 in p and 5 in q for p, q, _ in mejores)
 
 
 @requiere_datos

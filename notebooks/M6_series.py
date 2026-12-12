@@ -50,23 +50,31 @@ if sr.info["por_sede"] is not None:
 
 # %% Paso 2. Transformación, tendencia y estacionalidad
 # Paso 2. Transformación, tendencia y estacionalidad
-# Para qué: estabilizar la varianza (Box-Cox), separar tendencia y estacionalidad (STL) y probar
-# si los meses del año difieren (Kruskal-Wallis).
+# Para qué: estabilizar la varianza (Box-Cox, respaldado con la gráfica de proporcionalidad
+# media-varianza del curso), ver el nivel de cada mes (subseries), separar tendencia y
+# estacionalidad (STL) y probar si los meses del año difieren (Kruskal-Wallis).
 desc = m6.paso_descripcion(sr)
 print(f"Lambda de Box-Cox: {desc.lam_mv:.3f} -> se usa {desc.lam:g}")
 print(f"Fuerza de la tendencia: {desc.f_tend:.2f}. Fuerza de la estacionalidad: {desc.f_est:.2f}")
 print(f"Kruskal-Wallis entre periodos del año: p = {desc.kw_p:.4f}")
+m6.fig_media_varianza(sr.y, desc.lam)
+plt.show()
+m6.fig_subseries(desc.z, sr.s)
+plt.show()
 m6.fig_stl(desc, sr.y)
 plt.show()
 
 # %% Paso 3. Identificación Box-Jenkins
 # Paso 3. Identificación Box-Jenkins
-# Para qué: decidir las diferencias (D estacional, d regular) y elegir el modelo por AICc entre
-# los que dejan residuos sin autocorrelación. La tabla 'ruta' muestra cada decisión y su criterio.
+# Para qué: decidir las diferencias (D por fuerza estacional; d por raíz unitaria con ADF y
+# Phillips-Perron al 1 %) y elegir el modelo. Candidatos: rejilla de órdenes y ARMA por
+# subconjuntos (como armasubsets). Se exige residuos sin autocorrelación, coeficientes AR y MA
+# significativos y raíces lejos del círculo unitario; luego AICc y parsimonia. Tarda 1-2 minutos.
 ident = m6.paso_identificacion(sr, desc)
+display(ident.raiz)
 display(ident.ruta)
 print("Mejores candidatos del último paso (ordenados por AICc):")
-display(ident.cand.drop(columns=["orden", "estacional"], errors="ignore").head(8))
+display(ident.cand.drop(columns=["orden", "estacional"], errors="ignore").head(10))
 m6.fig_fac(ident, sr.s)
 plt.show()
 
@@ -77,22 +85,27 @@ plt.show()
 val = m6.paso_validacion(sr, desc, ident)
 display(val.comparacion)
 
-# %% Paso 5. Modelo final y diagnóstico de residuos
-# Paso 5. Modelo final y diagnóstico de residuos
-# Para qué: estimar con toda la serie (errores estándar robustos) y verificar que los residuos no
-# tengan autocorrelación (Ljung-Box), además de revisar normalidad y varianza constante.
+# %% Paso 5. Modelo final y validación de supuestos
+# Paso 5. Modelo final y validación de supuestos
+# Para qué: estimar con toda la serie (errores estándar robustos), revisar la significancia de
+# cada coeficiente y validar los supuestos de los residuos como en el curso: no autocorrelación
+# (Ljung-Box, rachas), estacionariedad (ADF, Phillips-Perron), normalidad (Jarque-Bera,
+# Shapiro-Wilk) y homocedasticidad (F de Harvey, CUSUMSQ, ARCH). La CUSUMSQ vuelve a estimar el
+# modelo en cada mes, por eso tarda unos segundos.
 final = m6.paso_modelo_final(sr, desc, ident)
 display(final.coef)
 display(final.diagnostico)
 e = final.efecto
-print(f"Efecto del aislamiento de 2020: {e['estimacion']:.1f} proyectos por periodo "
-      f"(IC 95 %: {e['ic95_inf']:.1f} a {e['ic95_sup']:.1f})")
+print(f"Efecto del aislamiento de 2020: {e['estimacion']:,.0f} millones por periodo "
+      f"(IC 95 %: {e['ic95_inf']:,.0f} a {e['ic95_sup']:,.0f})")
 m6.fig_residuos(final, sr.s)
+plt.show()
+m6.fig_supuestos(sr, desc, final)
 plt.show()
 
 # %% Paso 6. Año típico y pronóstico
 # Paso 6. Año típico y pronóstico
-# Para qué: proyectos esperados en cada mes de un año sin pandemia, y pronóstico del próximo año
+# Para qué: valor esperado en cada mes de un año sin pandemia, y pronóstico del próximo año
 # con intervalos de 80 % y 95 %.
 perfil = m6.paso_perfil_anual(sr, desc, ident, final)
 if perfil is not None:
@@ -104,10 +117,10 @@ plt.show()
 
 # %% Guardar resultados
 # Guardar resultados
-# Para qué: escribir el Excel, las 5 figuras y la lectura en outputs/ (los mismos archivos que la
-# ejecución completa; vuelve a calcular todo, por eso tarda unos segundos).
+# Para qué: escribir el Excel, las figuras y la lectura en outputs/ (los mismos archivos que la
+# ejecución completa), con los pasos ya calculados arriba.
 carpeta = cfg.salidas / f"{d.fecha_corte:%Y%m%d}_{cfg.etiqueta}" / "M6_series"
-r = m6.ejecutar(d, carpeta)
+r = m6.ejecutar(d, carpeta, sr, desc, ident, val, final)   # reutiliza los pasos ya calculados
 escribir_excel(r.tablas, carpeta / "M6_series.xlsx",
                f"M6 Series de tiempo - {cfg.etiqueta} - corte {d.fecha_corte.date()}", m6.DESCRIPCIONES)
 escribir_texto(r.lectura, carpeta / "M6_lectura.txt")
