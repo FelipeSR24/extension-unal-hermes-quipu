@@ -1,12 +1,13 @@
 # %% [markdown]
-# # M6. Series de tiempo: proyectos que inician ejecución cada mes
+# # M6. Series de tiempo: valor ejecutado mensual de los proyectos (pesos constantes)
 # Metodología Box-Jenkins con análisis de intervención (aislamiento de 2020).
 # Ejecute las celdas en orden (botón **Run Cell** o `Shift + Enter`).
 # La última celda guarda el Excel, las figuras y la lectura en outputs/.
 
 # %% Configuración e integración
 # Para qué: leer config.toml e integrar los archivos (tarda unos segundos).
-# SEDE = "" analiza toda la universidad; una sede pequeña se analiza por trimestre.
+# SEDE = "" analiza toda la universidad (y grafica cada sede); con una sede se modela esa sede.
+# Requiere en data/raw el archivo del IPC del DANE (anex-IPC-Indices-<mes><año>.xlsx).
 from pathlib import Path
 import warnings
 
@@ -30,13 +31,20 @@ cfg = cargar_config(RAIZ / "config.toml", sede=SEDE)
 d = cargar_e_integrar(cfg)
 
 # %% Paso 1. Construcción de la serie
-# Para qué: contar los proyectos establecidos según el mes en que inician ejecución, desde 2018
-# y sin los últimos meses (todavía incompletos), y marcar el periodo de la intervención.
+# Para qué: repartir el valor de cada proyecto establecido por días entre su inicio y su fin de
+# ejecución, sumar por mes, deflactar con el IPC (pesos constantes del último mes) y marcar la
+# intervención. Empieza en enero de 2017: el registro en Hermes es obligatorio desde 2015
+# (Resolución 09 de 2014), pero los proyectos anteriores podían no registrarse y su valor faltaría
+# en 2015 y 2016. Se quitan los últimos meses, todavía incompletos.
 sr = m6.paso_serie(d)
 print(f"Frecuencia: {sr.frecuencia}. Periodo: {sr.y.index[0]} a {sr.y.index[-1]} ({len(sr.y)} observaciones).")
-print(f"Promedio: {sr.y.mean():.1f} proyectos por periodo.")
-m6.fig_serie(sr.y, sr.x)
+print(f"Unidad: millones de {sr.info['unidad_valor']}. Promedio: {sr.y.mean():,.0f} millones por periodo.")
+print(f"Proyectos usados: {sr.info['proyectos']}; excluidos por valor o fechas: {sr.info['excluidos']}.")
+m6.fig_serie(sr.y, sr.x, sr.info["unidad_valor"])
 plt.show()
+if sr.info["por_sede"] is not None:
+    m6.fig_sedes(sr.info["por_sede"], sr.info["unidad_valor"])
+    plt.show()
 
 # %% Paso 2. Transformación, tendencia y estacionalidad
 # Para qué: estabilizar la varianza (Box-Cox), separar tendencia y estacionalidad (STL) y probar

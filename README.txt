@@ -35,6 +35,9 @@ Copie los archivos exportados de cada corte en la carpeta data/raw/:
     Hermes, contratos RUP            *RUP*.xlsx                                No
     Consolidado de alertas           *alertas*.xlsx                            No
     Correcciones de entidades        *correcciones_entidades*.csv (nit,nombre) No
+    IPC del DANE (M6, pesos          *IPC*Indices*.xlsx (anex-IPC-Indices-     No (sin él, M6
+      constantes)                    <mes><año>.xlsx, "Índices - Serie de      queda en pesos
+                                     empalme", página técnica del IPC)         corrientes)
 
 Los patrones se cambian en config.toml. La carpeta data/ NO se sube a GitHub.
 
@@ -95,9 +98,10 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       1_categorias_pronostico_vs_observado.png ... 4_importancia.png
   M6_series/
       M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
-      M6_series.xlsx          serie, preparación, identificación, coeficientes, diagnóstico,
+      M6_series.xlsx          serie (valor corriente, IPC y valor constante), valor por sede,
+                              preparación, identificación, coeficientes, diagnóstico,
                               validación, perfil anual y pronóstico
-      1_serie.png ... 5_pronostico.png
+      1_serie.png ... 5_pronostico.png, 6_valor_por_sede.png (solo nacional)
 
 Pruebas: pytest (usan los archivos de data/raw).
 
@@ -213,7 +217,7 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
     M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo
     M5 Alerta temprana          Supervivencia (AFT/Cox) -> semáforo PIMRE; validación temp. Listo
-    M6 Series de tiempo         Proyectos que inician por mes; Box-Jenkins con intervención Listo
+    M6 Series de tiempo         Valor ejecutado mensual real; Box-Jenkins con intervención  Listo
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
 
 

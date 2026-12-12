@@ -489,3 +489,38 @@ def leer_alertas(ruta: Path | None) -> pd.DataFrame | None:
     df["es_sistema"] = df["usuario"].astype("string").str.upper().eq("SISTEMA HERMES").fillna(False)
     df["inactiva"] = df["estado_alerta"].str.upper().eq("INACTIVA").fillna(False)
     return df.reset_index(drop=True)
+
+
+# ----------------------------------------------------------------------------
+# IPC del DANE (índices, serie de empalme)
+# ----------------------------------------------------------------------------
+
+MESES_ES = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7,
+            "agosto": 8, "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12}
+
+
+def leer_ipc(rutas: list[Path]) -> pd.Series | None:
+    """Índice de Precios al Consumidor total nacional (DANE, base diciembre 2018 = 100), mensual.
+    El archivo trae una fila 'Mes' con los años como columnas y una fila por mes (Enero..Diciembre).
+    Devuelve una serie con índice mensual (Period) o None si no hay archivo."""
+    if not rutas:
+        return None
+    crudo = pd.read_excel(rutas[-1], header=None)
+    # Fila de encabezado: la que dice "Mes" en la primera columna
+    fila = crudo.index[crudo.iloc[:, 0].astype(str).str.strip().str.lower().eq("mes")][0]
+    anios = pd.to_numeric(crudo.iloc[fila, 1:], errors="coerce")
+    datos = []
+    for _, r in crudo.iloc[fila + 1:].iterrows():
+        mes = MESES_ES.get(str(r.iloc[0]).strip().lower())
+        if mes is None:
+            continue
+        for anio, v in zip(anios, r.iloc[1:]):
+            v = pd.to_numeric(v, errors="coerce")
+            if pd.notna(anio) and pd.notna(v):
+                datos.append((pd.Period(year=int(anio), month=mes, freq="M"), float(v)))
+    if not datos:
+        return None
+    ipc = pd.Series(dict(datos), name="ipc").sort_index()
+    ipc.index = pd.PeriodIndex(ipc.index, freq="M")
+    return ipc
+

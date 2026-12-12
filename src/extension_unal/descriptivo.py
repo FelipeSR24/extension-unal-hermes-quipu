@@ -84,8 +84,12 @@ DICCIONARIO = [
      "Cualitativa nominal (identificador)", "-", "Nombre de la entidad (NIT)", "M1, M2, M4"),
     ("segmento UNSPSC", "SEGMENTO (RUP)", "Segmento con más clases UNSPSC en el contrato; ocho más frecuentes, resto agrupado.",
      "Cualitativa nominal", "-", "Segmentos del catálogo UNSPSC", "M1"),
-    ("inicios por mes", "FECHA INICIO", "Número de proyectos establecidos que inician ejecución en el mes.",
-     "Cuantitativa discreta (conteo)", "proyectos por mes", ">= 0", "M6"),
+    ("valor ejecutado mensual", "VALOR PROYECTO; FECHA INICIO; FECHA FIN EJECUCION (Hermes); IPC del DANE",
+     "Valor del proyecto / días de ejecución x días del proyecto en el mes, sumado sobre los proyectos activos; "
+     "multiplicado por IPC(último mes) / IPC(mes).",
+     "Cuantitativa continua (razón)", "millones de pesos constantes del último mes", ">= 0", "M6"),
+    ("ipc", "IPC total nacional, DANE (Índices - Serie de empalme, base dic. 2018 = 100)",
+     "Leído del archivo anex-IPC-Indices-<mes><año>.xlsx.", "Cuantitativa continua (índice)", "índice", "> 0", "M6"),
 ]
 
 

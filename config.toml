@@ -16,6 +16,9 @@ alertas = "*alertas*.xlsx"
 # Opcional: CSV con columnas nit,nombre para entidades que no tienen nombre en ningún registro.
 # M0 lista esos NIT con una sugerencia (hoja entidades_sin_nombre) para llenarlo.
 correcciones_entidades = "*correcciones_entidades*.csv"
+# IPC del DANE, "Índices - Serie de empalme" (anex-IPC-Indices-<mes><año>.xlsx), para expresar el
+# valor ejecutado de M6 en pesos constantes. Se descarga de la página técnica del IPC del DANE.
+ipc = "*IPC*Indices*.xlsx"
 
 [analisis]
 # Sede a analizar. Vacío = toda la universidad.

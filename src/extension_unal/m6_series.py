@@ -1,7 +1,14 @@
-"""M6. Series de tiempo: proyectos de extensión que inician ejecución cada mes.
+"""M6. Series de tiempo: valor ejecutado mensual de los proyectos de extensión, en pesos constantes.
+
+Serie: el valor de cada proyecto establecido se reparte en partes iguales por día entre FECHA INICIO
+y FECHA FIN EJECUCION; a cada mes le corresponde el valor diario por los días que el proyecto estuvo
+en ejecución en ese mes, y se suma sobre todos los proyectos activos (nacional o de la sede). La suma
+de todos los meses devuelve el valor total de los proyectos. Luego se deflacta con el IPC del DANE
+(base diciembre 2018 = 100) para expresarla en pesos constantes del último mes de la serie: así la
+tendencia mide crecimiento real y no inflación (Hyndman y Athanasopoulos, 2021, sec. 3.1).
 
 Metodología Box-Jenkins con análisis de intervención:
-  1. Construcción de la serie y periodo de análisis.
+  1. Construcción de la serie (prorrateo y deflactación) y periodo de análisis.
   2. Descripción: tendencia y estacionalidad (descomposición STL).
   3. Transformación para estabilizar la varianza (Box-Cox).
   4. Estacionariedad: fuerza estacional (diferencia estacional D) y pruebas ADF y KPSS (diferencia d).
@@ -33,19 +40,32 @@ from .integracion import DatosIntegrados
 
 # Aislamiento preventivo obligatorio nacional: 25 de marzo a 31 de agosto de 2020.
 INTERVENCION = ("2020-04", "2020-08")
-INICIO_SERIE = "2018-01"   # 2017 fue el año de implantación de Hermes (cargas masivas)
+# Inicio: el registro en Hermes es obligatorio desde el 1-ene-2015 (Resolución 09 de 2014 de la
+# Vicerrectoría de Investigación, arts. 4 y 7), pero registrar los proyectos anteriores era opcional
+# (art. 6). Como el valor de un mes incluye proyectos iniciados meses antes, en 2015 y 2016 falta el
+# valor de los proyectos anteriores a 2015 no registrados (hasta ~19 % en enero de 2016 y ~8 % en
+# enero de 2017, estimado con la estructura de edades de 2019-2023). Se empieza en enero de 2017.
+INICIO_SERIE = "2017-01"
 MESES_INCOMPLETOS = 2      # últimos meses: proyectos que aún no pasan de formulación a ejecución
-MEDIA_MINIMA_MENSUAL = 10  # con menos proyectos por mes se trabaja por trimestre
+MAX_PERIODOS_EN_CERO = 0.10  # si más del 10 % de los meses no tiene valor, se trabaja por trimestre
+UNIDAD = 1e6               # la serie se expresa en millones de pesos
+# Órdenes p y q de la rejilla. El valor ejecutado de un mes es una suma móvil: cada proyecto aporta
+# durante todos sus meses de ejecución (la mitad dura más de 5 meses), así que los choques se
+# arrastran varios meses y la dependencia de tipo MA puede llegar a ese orden. Con órdenes hasta 2
+# ningún modelo dejaba residuos sin autocorrelación.
+ORDEN_MAX = 5
 
 
 DESCRIPCIONES = {
-    "serie": "Serie analizada: proyectos que inician ejecución en cada periodo y variable de intervención.",
+    "serie": ("Serie analizada: valor ejecutado en cada periodo (millones de pesos corrientes), IPC del mes, valor en "
+              "pesos constantes del último mes y variable de intervención."),
+    "sedes": "Valor ejecutado mensual por sede, en millones de pesos constantes (solo con alcance nacional).",
     "preparacion": "Periodo, transformación, fuerza de tendencia y estacionalidad, prueba de estacionalidad y modelo final.",
     "identificacion": "Ruta de identificación Box-Jenkins: cada especificación probada, el criterio y el resultado.",
     "coeficientes": "Coeficientes del modelo final con errores estándar robustos, p-valores e IC 95 % (escala transformada).",
     "diagnostico": "Pruebas sobre los residuos del modelo final: autocorrelación, normalidad y varianza constante.",
     "validacion": "Error del pronóstico del último año (no usado para estimar) frente a dos modelos de referencia.",
-    "perfil_anual": "Proyectos esperados en cada periodo de un año típico sin pandemia, según el modelo, y promedio observado.",
+    "perfil_anual": "Valor esperado en cada periodo de un año típico sin pandemia, según el modelo, y promedio observado.",
     "pronostico": "Pronóstico de los próximos 12 periodos con intervalos de predicción de 80 % y 95 %.",
 }
 
@@ -61,20 +81,71 @@ class Resultado:
 # 1. Serie
 # ----------------------------------------------------------------------------
 
-def construir_serie(d: DatosIntegrados) -> tuple[pd.Series, int, str]:
-    """Conteo de proyectos establecidos (ejecución, liquidación o liquidado; sin formulación ni
-    no vigentes) según el mes o trimestre en que inician ejecución."""
-    h = d.hermes
-    ej = h[h["establecido"]]
+def valor_ejecutado_mensual(h: pd.DataFrame) -> pd.DataFrame:
+    """Valor de cada proyecto repartido por días en sus meses de ejecución, sumado por mes y sede.
+    h: proyectos con valor_proyecto, fecha_inicio, fecha_fin_ejecucion y sede.
+    Devuelve una tabla mes x sede en pesos corrientes."""
+    filas = []
+    for r in h[["sede", "valor_proyecto", "fecha_inicio", "fecha_fin_ejecucion"]].itertuples(index=False):
+        ini, fin = r.fecha_inicio.normalize(), r.fecha_fin_ejecucion.normalize()
+        valor_dia = r.valor_proyecto / ((fin - ini).days + 1)          # valor por día de ejecución
+        for mes in pd.period_range(ini, fin, freq="M"):
+            desde = max(ini, mes.start_time)
+            hasta = min(fin, mes.end_time.normalize())
+            filas.append((r.sede, mes, valor_dia * ((hasta - desde).days + 1)))   # días del proyecto en el mes
+    v = pd.DataFrame(filas, columns=["sede", "mes", "valor"])
+    return v.pivot_table(index="mes", columns="sede", values="valor", aggfunc="sum").fillna(0.0)
+
+
+def proyectos_para_valor(d: DatosIntegrados) -> tuple[pd.DataFrame, int]:
+    """Proyectos establecidos con valor (más de 1 peso) y fechas de ejecución válidas.
+    Devuelve los proyectos y cuántos establecidos se excluyeron por no cumplirlo."""
+    ej = d.hermes[d.hermes["establecido"]]
+    ok = ((ej["valor_proyecto"] > 1) & ej["fecha_inicio"].notna() & ej["fecha_fin_ejecucion"].notna()
+          & (ej["fecha_fin_ejecucion"] >= ej["fecha_inicio"]))
+    return ej[ok], int((~ok).sum())
+
+
+def deflactar(nominal: pd.Series, ipc: pd.Series | None) -> tuple[pd.Series, pd.Series | None, str]:
+    """Valor en pesos constantes del último mes: nominal x IPC(último mes) / IPC(mes).
+    Sin IPC, devuelve la serie nominal."""
+    if ipc is None:
+        return nominal, None, "pesos corrientes (sin archivo del IPC)"
+    ref = nominal.index[-1]
+    ipc_m = ipc.reindex(nominal.index)
+    if ipc_m.isna().any():                    # meses sin IPC publicado: se usa el último disponible
+        ipc_m = ipc_m.ffill()
+    real = nominal * float(ipc.get(ref, ipc_m.iloc[-1])) / ipc_m
+    return real, ipc_m, f"pesos constantes de {NOMBRES_MES[ref.month - 1]} de {ref.year}"
+
+
+def _miles(x: float, signo: bool = False) -> str:
+    """Número con punto de miles, como se escribe en Colombia (24.394; +3.049)."""
+    return (format(x, "+,.0f") if signo else format(x, ",.0f")).replace(",", ".")
+
+
+NOMBRES_MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+               "octubre", "noviembre", "diciembre"]
+
+
+def construir_serie(d: DatosIntegrados) -> tuple[pd.Series, int, str, dict]:
+    """Valor ejecutado mensual (millones de pesos constantes) de los proyectos establecidos
+    (ejecución, liquidación o liquidado; sin formulación ni no vigentes)."""
+    h, excluidos = proyectos_para_valor(d)
     fin = d.fecha_corte.to_period("M") - 1 - MESES_INCOMPLETOS
-    mensual = (ej["fecha_inicio"].dt.to_period("M").value_counts()
-               .reindex(pd.period_range(INICIO_SERIE, fin, freq="M"), fill_value=0)
-               .sort_index().astype(float))
-    if mensual.mean() >= MEDIA_MINIMA_MENSUAL:
-        return mensual.rename("inicios"), 12, "mensual"
-    trimestral = mensual.groupby(mensual.index.asfreq("Q")).sum()
+    meses = pd.period_range(INICIO_SERIE, fin, freq="M")
+    tabla = valor_ejecutado_mensual(h).reindex(meses, fill_value=0.0)
+    nominal = tabla.sum(axis=1) / UNIDAD
+    real, ipc_m, unidad_valor = deflactar(nominal, d.ipc)
+    factor = (real / nominal.where(nominal > 0)).fillna(1.0)
+    por_sede = tabla.div(UNIDAD).mul(factor, axis=0) if d.sede is None or d.sede == "" else None
+    info = {"nominal": nominal, "ipc": ipc_m, "unidad_valor": unidad_valor, "por_sede": por_sede,
+            "proyectos": len(h), "excluidos": excluidos}
+    if (real <= 0).mean() <= MAX_PERIODOS_EN_CERO:
+        return real.rename("valor"), 12, "mensual", info
+    trimestral = real.groupby(real.index.asfreq("Q")).sum()
     trimestral = trimestral[trimestral.index <= fin.asfreq("Q") - (0 if fin.month % 3 == 0 else 1)]
-    return trimestral.rename("inicios"), 4, "trimestral"
+    return trimestral.rename("valor"), 4, "trimestral", info
 
 
 def variable_intervencion(indice: pd.PeriodIndex) -> pd.Series:
@@ -199,7 +270,7 @@ def buscar_modelos(z_ent, X_ent, s, d, D, estacional=True):
     """Ajusta la rejilla de órdenes y devuelve los candidatos ordenados por AICc."""
     filas = []
     est = list(itertools.product(range(2), range(2))) if estacional else [(0, 0)]
-    for p, q, (P, Q) in itertools.product(range(3), range(3), est):
+    for p, q, (P, Q) in itertools.product(range(ORDEN_MAX + 1), range(ORDEN_MAX + 1), est):
         try:
             res = _ajustar(z_ent, X_ent, (p, d, q), (P, D, Q, s) if estacional else (0, 0, 0, 0))
             nombre = (f"SARIMA({p},{d},{q})({P},{D},{Q}){s}" if estacional
@@ -213,10 +284,14 @@ def buscar_modelos(z_ent, X_ent, s, d, D, estacional=True):
 
 
 def elegir(cand: pd.DataFrame) -> pd.Series:
-    """Menor AICc entre los modelos cuyos residuos no muestran autocorrelación (Ljung-Box p > 0.05).
-    El AICc ya penaliza los parámetros de más (parsimonia)."""
+    """Entre los modelos cuyos residuos no muestran autocorrelación (Ljung-Box p > 0.05), los que
+    están a 2 unidades o menos del menor AICc tienen un respaldo empírico equivalente (Burnham y
+    Anderson, 2002, sec. 2.6); de ellos se toma el de menos parámetros (parsimonia de Box-Jenkins)
+    y, si empatan, el de menor AICc."""
     validos = cand[cand["ljung_box_p"] > 0.05]
-    return (validos if len(validos) else cand).sort_values("AICc").iloc[0]
+    base = validos if len(validos) else cand
+    cerca = base[base["AICc"] <= base["AICc"].min() + 2]
+    return cerca.sort_values(["n_parametros", "AICc"]).iloc[0]
 
 
 def _coef(res, nombre):
@@ -240,7 +315,7 @@ def _estilo():
     plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
 
 
-def fig_serie(y: pd.Series, x: pd.Series):
+def fig_serie(y: pd.Series, x: pd.Series, unidad_valor: str = ""):
     """Serie observada con el periodo de la intervención sombreado."""
     _estilo()
     t = _fechas(y.index)
@@ -251,8 +326,8 @@ def fig_serie(y: pd.Series, x: pd.Series):
         ax.axvspan(_fechas(sombra).min(), _fechas(sombra).max() + pd.offsets.MonthEnd(1),
                    color="#c00000", alpha=0.12, label="Aislamiento obligatorio 2020")
         ax.legend(loc="upper left", frameon=False)
-    ax.set_title("Proyectos de extensión que inician ejecución")
-    ax.set_ylabel("Proyectos")
+    ax.set_title("Valor ejecutado de los proyectos de extensión" + (f" ({unidad_valor})" if unidad_valor else ""))
+    ax.set_ylabel("Millones de pesos")
     ax.grid(alpha=0.3)
     fig.tight_layout()
     return fig
@@ -299,6 +374,29 @@ def fig_residuos(final: "ModeloFinal", s: int):
     return fig
 
 
+def fig_sedes(por_sede: pd.DataFrame, unidad_valor: str):
+    """Valor ejecutado mensual de cada sede (un panel por sede, escala propia). Solo se grafica:
+    el modelo Box-Jenkins se ajusta a la serie nacional o a la de la sede elegida con --sede."""
+    _estilo()
+    orden = por_sede.sum().sort_values(ascending=False).index
+    n = len(orden)
+    cols = 3
+    filas = int(np.ceil(n / cols))
+    fig, axs = plt.subplots(filas, cols, figsize=(10, 2.1 * filas), sharex=True)
+    axs = np.atleast_1d(axs).ravel()
+    t = _fechas(por_sede.index)
+    for ax, sede in zip(axs, orden):
+        ax.plot(t, por_sede[sede].values, color="#1f4e79", lw=0.9)
+        ax.set_title(f"{sede} ({_miles(por_sede[sede].mean())} millones/mes en promedio)", fontsize=8)
+        ax.grid(alpha=0.3)
+        ax.tick_params(labelsize=7)
+    for ax in axs[n:]:
+        ax.axis("off")
+    fig.suptitle(f"Valor ejecutado mensual por sede (millones de {unidad_valor})", fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
 def fig_pronostico(y: pd.Series, val: "Validacion", pron: pd.DataFrame):
     """Serie observada, pronóstico de validación (último año) y pronóstico con intervalos."""
     _estilo()
@@ -311,7 +409,7 @@ def fig_pronostico(y: pd.Series, val: "Validacion", pron: pd.DataFrame):
     ax.fill_between(tp, pron["li_95"], pron["ls_95"], color="#c00000", alpha=0.12, label="IC 95 %")
     ax.fill_between(tp, pron["li_80"], pron["ls_80"], color="#c00000", alpha=0.2, label="IC 80 %")
     ax.set_title("Validación y pronóstico")
-    ax.set_ylabel("Proyectos"); ax.grid(alpha=0.3); ax.legend(frameon=False, ncol=3, fontsize=8)
+    ax.set_ylabel("Millones de pesos"); ax.grid(alpha=0.3); ax.legend(frameon=False, ncol=3, fontsize=8)
     fig.tight_layout()
     return fig
 
@@ -328,10 +426,11 @@ def _guardar(fig, ruta: Path) -> Path:
 
 @dataclass
 class Serie:
-    y: pd.Series       # proyectos por periodo
+    y: pd.Series       # valor ejecutado por periodo (millones de pesos constantes)
     x: pd.Series       # intervención (1 en el aislamiento de 2020)
     s: int             # periodos por año (12 o 4)
     frecuencia: str
+    info: dict = field(default_factory=dict)   # nominal, IPC, unidad, valor por sede, conteos
 
 
 @dataclass
@@ -371,13 +470,13 @@ class ModeloFinal:
     res: object
     coef: pd.DataFrame
     diagnostico: pd.DataFrame
-    efecto: dict               # efecto de la intervención en proyectos por periodo
+    efecto: dict               # efecto de la intervención en millones de pesos por periodo
 
 
 def paso_serie(d: DatosIntegrados) -> Serie:
     """1. Construcción de la serie y de la variable de intervención."""
-    y, s, frecuencia = construir_serie(d)
-    return Serie(y, variable_intervencion(y.index), s, frecuencia)
+    y, s, frecuencia, info = construir_serie(d)
+    return Serie(y, variable_intervencion(y.index), s, frecuencia, info)
 
 
 def paso_descripcion(sr: Serie) -> Descripcion:
@@ -394,7 +493,8 @@ def paso_descripcion(sr: Serie) -> Descripcion:
 def paso_identificacion(sr: Serie, desc: Descripcion) -> Identificacion:
     """4-5. Ciclo de Box-Jenkins: diferenciación, identificación, estimación y diagnóstico.
       - D inicial por fuerza estacional STL (> 0.64); d por ADF y KPSS.
-      - Elección por AICc entre modelos con residuos blancos (función elegir).
+      - Elección entre modelos con residuos blancos: el más simple a 2 unidades o menos del menor
+        AICc (función elegir).
       - Si sin D el AR estacional tiene IC que incluye 1: raíz unitaria estacional -> D = 1.
       - Si con D el MA estacional tiene IC que incluye -1: sobrediferenciación; la diferencia
         estacional y el MA se cancelan, lo que indica estacionalidad determinística -> se modela
@@ -507,7 +607,7 @@ def paso_modelo_final(sr: Serie, desc: Descripcion, ident: Identificacion) -> Mo
     coef = pd.DataFrame({"parametro": [renombre.get(p, p) for p in res.model.param_names],
                          "estimacion": res.params, "error_estandar": res.bse, "z": res.params / res.bse,
                          "p_valor": res.pvalues, "ic95_inf": ic[:, 0], "ic95_sup": ic[:, 1]})
-    # Efecto de la intervención en proyectos por periodo, evaluado en el nivel medio de la serie
+    # Efecto de la intervención en millones de pesos por periodo, evaluado en el nivel medio de la serie
     beta = coef.loc[coef["parametro"] == "pandemia (intervención)", ["estimacion", "ic95_inf", "ic95_sup"]].iloc[0]
     nivel = float(np.mean(z))
     efecto = {k: float(invertir(nivel + beta[k], lam) - invertir(nivel, lam)) for k in beta.index}
@@ -529,7 +629,7 @@ def paso_pronostico(sr: Serie, desc: Descripcion, ident: Identificacion, final: 
 
 
 def paso_perfil_anual(sr: Serie, desc: Descripcion, ident: Identificacion, final: ModeloFinal):
-    """Proyectos esperados en cada periodo de un año típico sin pandemia (solo con estacionalidad
+    """Valor esperado en cada periodo de un año típico sin pandemia (solo con estacionalidad
     determinística y sin diferencia regular)."""
     if not (ident.deterministica and ident.d == 0):
         return None
@@ -541,7 +641,7 @@ def paso_perfil_anual(sr: Serie, desc: Descripcion, ident: Identificacion, final
     etiquetas = MESES if s == 12 else ["T1", "T2", "T3", "T4"]
     obs = y[x == 0]
     return pd.DataFrame({"periodo_del_anio": etiquetas,
-                         "proyectos_esperados": invertir(mu + np.array(ef), lam).round(1),
+                         "valor_esperado_millones": invertir(mu + np.array(ef), lam).round(1),
                          "promedio_observado": obs.groupby(obs.index.month if s == 12
                                                            else obs.index.quarter).mean().round(1).values})
 
@@ -571,29 +671,41 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     perfil = paso_perfil_anual(sr, desc, ident, final)
 
     carpeta.mkdir(parents=True, exist_ok=True)
-    figuras = [_guardar(fig_serie(sr.y, sr.x), carpeta / "1_serie.png"),
+    figuras = [_guardar(fig_serie(sr.y, sr.x, sr.info.get("unidad_valor", "")), carpeta / "1_serie.png"),
                _guardar(fig_stl(desc, sr.y), carpeta / "2_descomposicion.png"),
                _guardar(fig_fac(ident, sr.s), carpeta / "3_fac_facp.png"),
                _guardar(fig_residuos(final, sr.s), carpeta / "4_diagnostico_residuos.png"),
                _guardar(fig_pronostico(sr.y, val, pron), carpeta / "5_pronostico.png")]
+    por_sede = sr.info.get("por_sede")
+    if por_sede is not None and sr.frecuencia == "mensual":
+        figuras.append(_guardar(fig_sedes(por_sede, sr.info["unidad_valor"]), carpeta / "6_valor_por_sede.png"))
 
-    serie = pd.DataFrame({"periodo": sr.y.index.astype(str), "proyectos": sr.y.values.astype(int),
-                          "pandemia": sr.x.values.astype(int)})
+    serie = pd.DataFrame({"periodo": sr.y.index.astype(str)})
+    if sr.frecuencia == "mensual":
+        serie["valor_corriente_millones"] = sr.info["nominal"].values.round(1)
+        serie["ipc_dane"] = sr.info["ipc"].values if sr.info["ipc"] is not None else np.nan
+    serie["valor_constante_millones"] = sr.y.values.round(1)
+    serie["pandemia"] = sr.x.values.astype(int)
     pron_tabla = pron.round(1).reset_index(names="periodo")
     pron_tabla["periodo"] = pron_tabla["periodo"].astype(str)
-    tablas = {"serie": serie, "preparacion": tabla_preparacion(sr, desc, ident), "identificacion": ident.ruta,
+    tablas = {"serie": serie}
+    if por_sede is not None:
+        tablas["sedes"] = por_sede.round(1).reset_index(names="periodo").assign(periodo=lambda t: t["periodo"].astype(str))
+    tablas |= {"preparacion": tabla_preparacion(sr, desc, ident), "identificacion": ident.ruta,
               "coeficientes": final.coef, "diagnostico": final.diagnostico, "validacion": val.comparacion}
     if perfil is not None:
         tablas["perfil_anual"] = perfil
     tablas["pronostico"] = pron_tabla
     lectura = _lectura(d, sr.y, sr.s, desc.lam, desc.f_tend, desc.f_est, desc.kw_p, ident.deterministica,
                        ident.ruta, ident.eleg, ident.cand, val.comparacion, final.coef, final.diagnostico,
-                       pron, final.efecto, perfil)
+                       pron, final.efecto, perfil, sr.info)
     return Resultado(tablas, figuras, lectura)
 
 
 def _lectura(d, y, s, lam, f_tend, f_est, kw_p, deterministica, ruta, eleg, cand, comparacion,
-             coef, diagnostico, pron, ef_proy, perfil=None) -> str:
+             coef, diagnostico, pron, ef_proy, perfil=None, info=None) -> str:
+    info = info or {}
+    uv = info.get("unidad_valor", "pesos")
     unidad = "mes" if s == 12 else "trimestre"
     unidades = "meses" if s == 12 else "trimestres"
     ef = coef[coef["parametro"] == "pandemia (intervención)"].iloc[0]
@@ -609,21 +721,33 @@ def _lectura(d, y, s, lam, f_tend, f_est, kw_p, deterministica, ruta, eleg, cand
                        f"          Modelo: {r.modelo_elegido}. {r.resultado}." for r in ruta.itertuples())
     efectos_mes = ""
     if perfil is not None:
-        bajo = perfil.sort_values("proyectos_esperados").iloc[0]
-        alto = perfil.sort_values("proyectos_esperados").iloc[-1]
+        bajo = perfil.sort_values("valor_esperado_millones").iloc[0]
+        alto = perfil.sort_values("valor_esperado_millones").iloc[-1]
         efectos_mes = (f"\n- Año típico (hoja perfil_anual): el {unidad} más bajo es {bajo['periodo_del_anio']} "
-                       f"(~{bajo['proyectos_esperados']:.0f} proyectos) y el más alto {alto['periodo_del_anio']} "
-                       f"(~{alto['proyectos_esperados']:.0f}).")
+                       f"(~{_miles(bajo['valor_esperado_millones'])} millones) y el más alto {alto['periodo_del_anio']} "
+                       f"(~{_miles(alto['valor_esperado_millones'])} millones).")
     return f"""M6 SERIES DE TIEMPO - LECTURA DE RESULTADOS
 Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
 
 1. QUÉ SE MIDE
-Número de proyectos de extensión que inician ejecución en cada {unidad}, según su fecha de inicio.
-Solo se cuentan proyectos establecidos (en ejecución, en liquidación o liquidados): no entran los
-que están en formulación (no han empezado) ni los que salieron del ciclo de vida (desistidos,
-no aprobados, derogados, etc.).
-Periodo: {y.index[0]} a {y.index[-1]}, {len(y)} observaciones. Promedio: {y.mean():.1f} proyectos por {unidad}.
-- Empieza en 2018 porque 2017 fue el año de implantación de Hermes, con cargas masivas.
+Valor ejecutado de los proyectos de extensión en cada {unidad}, en millones de {uv}.
+- Cálculo: el VALOR PROYECTO de Hermes se reparte en partes iguales por día entre FECHA INICIO y
+  FECHA FIN EJECUCION; cada mes recibe el valor diario por los días que el proyecto estuvo en
+  ejecución en ese mes, y se suman todos los proyectos activos. La suma de todos los meses es el
+  valor total de los proyectos.
+- Proyectos: {info.get('proyectos', 0)} establecidos (en ejecución, en liquidación o liquidados) con valor y fechas
+  válidas; {info.get('excluidos', 0)} establecidos quedan fuera por valor de 0 o 1 peso o fechas faltantes o invertidas.
+  No entran los que están en formulación ni los que salieron del ciclo de vida.
+- Pesos constantes: el valor de cada mes se multiplica por IPC(último mes) / IPC(mes) con el IPC
+  total nacional del DANE (base diciembre 2018 = 100). Así la tendencia mide crecimiento real y no
+  inflación, que fue muy distinta entre años (13 % en 2022 y menos de 4 % en 2019). El logaritmo
+  no reemplaza este paso: estabiliza la varianza, pero no quita una inflación que cambia de año a año.
+Periodo: {y.index[0]} a {y.index[-1]}, {len(y)} observaciones. Promedio: {_miles(y.mean())} millones por {unidad}.
+- Empieza en enero de 2017. El registro en Hermes es obligatorio desde el 1 de enero de 2015
+  (Resolución 09 de 2014 de la Vicerrectoría de Investigación, arts. 4 y 7), pero registrar los
+  proyectos anteriores era opcional (art. 6). Como el valor de un mes incluye proyectos que
+  iniciaron antes, en 2015 y 2016 falta el valor de los anteriores a 2015 no registrados (hasta
+  ~19 % en enero de 2016 y ~8 % en enero de 2017). Desde 2017 el faltante es pequeño y decreciente.
 - Termina {MESES_INCOMPLETOS} meses antes del último mes completo: los proyectos más recientes
   todavía están en formulación y esos meses aparecerían artificialmente bajos.
 
@@ -640,9 +764,11 @@ Se siguió el ciclo de Box-Jenkins: proponer, estimar, diagnosticar y corregir.
 {"Conclusión: el patrón estacional es fijo, el mismo cada año. Se modela con un nivel propio para cada " + unidad + " del año, la intervención y errores ARMA." if deterministica else ""}
 
 4. MODELO FINAL: {eleg['modelo']} + intervención
-- Efecto del aislamiento de 2020: {ef_proy['estimacion']:+.1f} proyectos por {unidad} frente a un {unidad} típico
-  (IC 95 %: {ef_proy['ic95_inf']:+.1f} a {ef_proy['ic95_sup']:+.1f}); p-valor = {ef['p_valor']:.4f}.
-  {"Es significativo al 5 %." if ef['p_valor'] < 0.05 else "No es significativo al 5 %: con esta serie no se distingue de la variación normal."}{efectos_mes}
+- Efecto del aislamiento de 2020: {_miles(ef_proy['estimacion'], True)} millones por {unidad} frente a un {unidad} típico
+  (IC 95 %: {_miles(ef_proy['ic95_inf'], True)} a {_miles(ef_proy['ic95_sup'], True)}); p-valor = {ef['p_valor']:.4f}.
+  {"Es significativo al 5 %." if ef['p_valor'] < 0.05 else ("No es significativo al 5 %: con esta serie no se distingue de la variación normal. En valor ejecutado, "
+                                   "los proyectos que ya estaban en curso siguieron ejecutándose durante el aislamiento; la caída de los "
+                                   "inicios se refleja en el valor de forma gradual y repartida en los meses siguientes.")}{efectos_mes}
 
 5. VALIDACIÓN (figura 4 y hojas "diagnostico" y "validacion")
 - Residuos: {"sin autocorrelación (Ljung-Box p > 0,05): el modelo capturó la estructura de la serie" if diag_ok else "persiste autocorrelación; leer con cautela"};
@@ -656,7 +782,8 @@ Se siguió el ciclo de Box-Jenkins: proponer, estimar, diagnosticar y corregir.
   si solo interesara pronosticar, el de menor error sería una alternativa razonable.
 
 6. PRONÓSTICO (figura 5 y hoja "pronostico")
-- Próximos {s} {unidades}: {pron['pronostico'].sum():.0f} proyectos, frente a {y.iloc[-s:].sum():.0f} en los últimos {s} observados.
+- Próximos {s} {unidades}: {_miles(pron['pronostico'].sum())} millones de {uv}, frente a {_miles(y.iloc[-s:].sum())}
+  en los últimos {s} observados.
 - Los intervalos de 80 % y 95 % expresan la incertidumbre; son asimétricos por la transformación.
   El pronóstico puntual se corrigió por el sesgo de deshacer la transformación (media, no mediana).
 - La prueba de Ljung-Box descuenta los parámetros ARMA estimados de sus grados de libertad.

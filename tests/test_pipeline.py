@@ -57,7 +57,7 @@ def test_m0_corre(nacional):
 @requiere_datos
 def test_m6_corre(nacional, tmp_path):
     r = m6_series.ejecutar(nacional, tmp_path)
-    assert len(r.figuras) == 5
+    assert len(r.figuras) == 6            # 5 del modelo + valor por sede (alcance nacional)
     assert (r.tablas["pronostico"]["pronostico"] >= 0).all()
     # Los residuos del modelo final no deben tener autocorrelación
     assert r.tablas["diagnostico"]["p_valor"].iloc[0] > 0.05
@@ -278,3 +278,29 @@ def test_m1_un_segmento_por_contrato(nacional):
     from extension_unal.m1_capacidades import paso_bases
     _, r = paso_bases(nacional)
     assert r["id_contrato"].is_unique
+
+
+def test_prorrateo_conserva_el_valor_y_deflacta():
+    """El valor repartido por días suma el valor del proyecto, y el IPC lleva a pesos del último mes."""
+    import numpy as np
+    import pandas as pd
+    from extension_unal.m6_series import deflactar, valor_ejecutado_mensual
+    h = pd.DataFrame({"sede": ["A", "A"], "valor_proyecto": [120.0, 60.0],
+                      "fecha_inicio": pd.to_datetime(["2026-01-15", "2026-03-01"]),
+                      "fecha_fin_ejecucion": pd.to_datetime(["2026-04-14", "2026-05-31"])})
+    t = valor_ejecutado_mensual(h)["A"]
+    assert abs(t.sum() - 180) < 1e-9
+    assert np.allclose(t.round(2).values, [22.67, 37.33, 61.55, 38.23, 20.22])   # ejemplo del diagrama
+    ipc = pd.Series([100.0, 110.0], index=pd.period_range("2026-01", periods=2, freq="M"))
+    real, _, _ = deflactar(pd.Series([10.0, 10.0], index=ipc.index), ipc)
+    assert np.allclose(real.values, [11.0, 10.0])
+
+
+def test_leer_ipc():
+    from extension_unal.lectura import leer_ipc
+    rutas = sorted(DATOS.glob("*IPC*Indices*.xlsx"))
+    if not rutas:
+        return
+    ipc = leer_ipc(rutas)
+    assert abs(ipc[pd.Period("2018-12", "M")] - 100) < 0.01     # base diciembre 2018 = 100
+

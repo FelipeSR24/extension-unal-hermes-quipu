@@ -10,6 +10,10 @@ from pathlib import Path
 from .sedes import validar_sede
 
 
+# Archivos opcionales: si un config.toml anterior no trae su patrón, se usa este
+PATRONES_OPCIONALES = {"correcciones_entidades": "*correcciones_entidades*.csv", "ipc": "*IPC*Indices*.xlsx"}
+
+
 @dataclass
 class Config:
     raiz: Path
@@ -22,8 +26,11 @@ class Config:
     calidad: dict = field(default_factory=dict)
 
     def buscar(self, clave: str) -> list[Path]:
-        """Archivos de la carpeta de datos que cumplen el patrón (sin distinguir mayúsculas)."""
-        patron = self.patrones[clave].lower()
+        """Archivos de la carpeta de datos que cumplen el patrón (sin distinguir mayúsculas).
+        Los archivos opcionales tienen un patrón por defecto si config.toml no lo trae."""
+        patron = self.patrones.get(clave, PATRONES_OPCIONALES.get(clave, "")).lower()
+        if not patron:
+            return []
         return sorted(p for p in self.datos.iterdir()
                       if p.is_file() and fnmatch.fnmatch(p.name.lower(), patron))
 

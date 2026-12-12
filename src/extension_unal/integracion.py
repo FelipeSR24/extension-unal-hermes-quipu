@@ -37,6 +37,7 @@ class DatosIntegrados:
     alertas: pd.DataFrame | None
     notas: list[str]
     entidades: pd.DataFrame | None = None  # nombre de cada entidad por NIT y de dónde salió
+    ipc: pd.Series | None = None            # IPC mensual del DANE (para pesos constantes en M6)
 
 
 # ----------------------------------------------------------------------------
@@ -172,5 +173,8 @@ def cargar_e_integrar(cfg: Config) -> DatosIntegrados:
 
     print(f"  Universo: {len(proy)} proyectos "
           f"({proy['origen'].value_counts().to_dict()})")
+    ipc = lectura.leer_ipc(cfg.buscar("ipc"))
+    if ipc is None:
+        notas.append("No se encontró el archivo del IPC del DANE: M6 queda en pesos corrientes.")
     return DatosIntegrados(cfg.sede, corte, h, qf, q, enl, proy.reset_index(drop=True),
-                           rup, alertas, notas, entidades)
+                           rup, alertas, notas, entidades, ipc)
