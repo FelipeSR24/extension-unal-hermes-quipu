@@ -26,7 +26,10 @@ Tiempo (Dávila, 2026: "6 ST - Estimación e inferencia" y "7 ST - Validación")
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import os
+import pickle
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -78,6 +81,10 @@ SUBCONJ_MAX_TERMINOS = 6
 SUBCONJ_MEJORES = 25
 # CUSUMSQ: simulaciones Monte Carlo para el valor crítico (como en el código del curso)
 CUSUM_SIMULACIONES = 1000
+# Rendimiento: los modelos candidatos se estiman en paralelo (uno por núcleo, dejando uno libre).
+# Se puede fijar con la variable de entorno M6_NUCLEOS (1 = sin paralelo). El resultado es el
+# mismo en paralelo o no: solo cambia el tiempo.
+NUCLEOS = int(os.environ.get("M6_NUCLEOS", max(1, (os.cpu_count() or 2) - 1)))
 
 
 DESCRIPCIONES = {
@@ -331,6 +338,27 @@ def _pronostico(res, h, exog):
     return res.get_forecast(h, exog=exog)
 
 
+def _paralelo(funcion, lista_args: list) -> list:
+    """Aplica funcion a cada tupla de argumentos, en paralelo si hay varios núcleos (joblib, que
+    viene con scikit-learn). Si el paralelo falla por cualquier motivo, se hace en serie."""
+    if NUCLEOS > 1 and len(lista_args) >= 4:
+        try:
+            from joblib import Parallel, delayed
+            return Parallel(n_jobs=NUCLEOS)(delayed(funcion)(*a) for a in lista_args)
+        except Exception:
+            pass
+    return [funcion(*a) for a in lista_args]
+
+
+def _candidato(z, X, orden, estacional, s, nombre):
+    """Estima un candidato y devuelve su fila de evaluación (None si no converge)."""
+    try:
+        res = _ajustar(z, X, orden, estacional)
+        return {"modelo": nombre, "orden": orden, "estacional": estacional, **_evaluar(res, s)}
+    except Exception:
+        return None
+
+
 def _aicc(res) -> float:
     k = len(res.params)
     n = res.nobs - res.loglikelihood_burn
@@ -390,17 +418,11 @@ def _rezagos(v) -> str:
 
 def buscar_modelos(z_ent, X_ent, s, d, D, estacional=True):
     """Ajusta la rejilla de órdenes y devuelve los candidatos ordenados por AICc."""
-    filas = []
     est = list(itertools.product(range(2), range(2))) if estacional else [(0, 0)]
-    for p, q, (P, Q) in itertools.product(range(ORDEN_MAX + 1), range(ORDEN_MAX + 1), est):
-        try:
-            res = _ajustar(z_ent, X_ent, (p, d, q), (P, D, Q, s) if estacional else (0, 0, 0, 0))
-            nombre = (f"SARIMA({p},{d},{q})({P},{D},{Q}){s}" if estacional
-                      else f"ARIMA({p},{d},{q}) + efectos fijos por periodo")
-            filas.append({"modelo": nombre, "orden": (p, d, q),
-                          "estacional": (P, D, Q, s) if estacional else (0, 0, 0, 0), **_evaluar(res, s)})
-        except Exception:  # combinaciones que no convergen se descartan
-            continue
+    tareas = [(z_ent, X_ent, (p, d, q), (P, D, Q, s) if estacional else (0, 0, 0, 0), s,
+               f"SARIMA({p},{d},{q})({P},{D},{Q}){s}" if estacional else f"ARIMA({p},{d},{q}) + efectos fijos por periodo")
+              for p, q, (P, Q) in itertools.product(range(ORDEN_MAX + 1), range(ORDEN_MAX + 1), est)]
+    filas = [f for f in _paralelo(_candidato, tareas) if f is not None]   # sin convergencia: se descartan
     return pd.DataFrame(filas).sort_values("AICc").reset_index(drop=True)
 
 
@@ -443,16 +465,10 @@ def subconjuntos_arma(z_ent, X_ent, s, d, max_terminos=SUBCONJ_MAX_TERMINOS, mej
 
 def buscar_subconjuntos(z_ent, X_ent, s, d) -> pd.DataFrame:
     """Vuelve a estimar por máxima verosimilitud las mejores combinaciones de subconjuntos."""
-    filas = []
-    for p, q, _ in subconjuntos_arma(z_ent, X_ent, s, d):
-        orden = (p if p else 0, d, q if q else 0)
-        try:
-            res = _ajustar(z_ent, X_ent, orden, (0, 0, 0, 0))
-        except Exception:
-            continue
-        nombre = f"ARIMA(AR {_rezagos(p) or '-'}; d = {d}; MA {_rezagos(q) or '-'}) + efectos fijos por periodo"
-        filas.append({"modelo": nombre, "orden": orden, "estacional": (0, 0, 0, 0), **_evaluar(res, s)})
-    return pd.DataFrame(filas)
+    tareas = [(z_ent, X_ent, (p if p else 0, d, q if q else 0), (0, 0, 0, 0), s,
+               f"ARIMA(AR {_rezagos(p) or '-'}; d = {d}; MA {_rezagos(q) or '-'}) + efectos fijos por periodo")
+              for p, q, _ in subconjuntos_arma(z_ent, X_ent, s, d)]
+    return pd.DataFrame([f for f in _paralelo(_candidato, tareas) if f is not None])
 
 
 def elegir(cand: pd.DataFrame) -> pd.Series:
@@ -761,7 +777,34 @@ def paso_descripcion(sr: Serie) -> Descripcion:
     return Descripcion(lam_mv, lam, z, stl, f_tend, f_est, stats.kruskal(*grupos).pvalue)
 
 
-def paso_identificacion(sr: Serie, desc: Descripcion) -> Identificacion:
+def paso_identificacion(sr: Serie, desc: Descripcion, cache: Path | None = None) -> Identificacion:
+    """Identificación con caché en disco: si la serie y el código de este módulo no cambiaron, se
+    reutiliza el resultado anterior (la búsqueda de modelos es la parte lenta). La llave incluye
+    los datos y el texto de este archivo, así que cualquier cambio vuelve a calcular."""
+    if cache is None:
+        return _identificar(sr, desc)
+    h = hashlib.sha256()
+    for v in (desc.z.values, sr.x.values, np.array([sr.s, desc.f_est])):
+        h.update(np.ascontiguousarray(v, dtype=float).tobytes())
+    h.update(Path(__file__).read_bytes())
+    ruta = Path(cache) / f"m6_identificacion_{h.hexdigest()[:16]}.pkl"
+    if ruta.exists():
+        try:
+            with open(ruta, "rb") as f:
+                return pickle.load(f)
+        except Exception:
+            pass
+    ident = _identificar(sr, desc)
+    try:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        with open(ruta, "wb") as f:
+            pickle.dump(ident, f)
+    except Exception:
+        pass
+    return ident
+
+
+def _identificar(sr: Serie, desc: Descripcion) -> Identificacion:
     """4-5. Ciclo de Box-Jenkins: diferenciación, identificación, estimación y diagnóstico.
       - D inicial por fuerza estacional STL (> 0.64); d por ADF y KPSS.
       - Elección entre modelos con residuos blancos: el más simple a 2 unidades o menos del menor
@@ -885,6 +928,16 @@ def paso_validacion(sr: Serie, desc: Descripcion, ident: Identificacion) -> Vali
     return Validacion(val, comparacion)
 
 
+def _error_recursivo(z, X, orden, estacional, params, t):
+    """Error de pronóstico a un paso de t, estandarizado, estimando con los datos hasta t - 1."""
+    try:
+        r = _ajustar(z[:t], X[:t], orden, estacional, inicio=params)
+        f = _pronostico(r, 1, X[t:t + 1])
+        return float((z[t] - f.predicted_mean[0]) / np.sqrt(f.var_pred_mean[0]))
+    except Exception:
+        return None
+
+
 def cusumsq(z, X, orden, estacional, params, inicio, simulaciones=CUSUM_SIMULACIONES, alfa=0.05, semilla=123):
     """Carta CUSUMSQ (Brown, Durbin y Evans, 1975) con residuos recursivos, como en el curso:
     se estima el modelo con los primeros t datos, se pronostica t + 1, el error se estandariza con
@@ -892,15 +945,8 @@ def cusumsq(z, X, orden, estacional, params, inicio, simulaciones=CUSUM_SIMULACI
     acumulada de los cuadrados (dividida por el total) crece como (t - k) / (n - k); el valor
     crítico de la desviación máxima se obtiene por Monte Carlo con normales independientes.
     Devuelve los valores de la carta, la recta esperada, el valor crítico y el p-valor simulado."""
-    w = []
-    for t in range(inicio, len(z)):
-        try:
-            r = _ajustar(z[:t], X[:t], orden, estacional, inicio=params)
-            f = _pronostico(r, 1, X[t:t + 1])
-            w.append((z[t] - f.predicted_mean[0]) / np.sqrt(f.var_pred_mean[0]))
-        except Exception:
-            continue
-    w = np.asarray(w)
+    w = _paralelo(_error_recursivo, [(z, X, orden, estacional, params, t) for t in range(inicio, len(z))])
+    w = np.asarray([v for v in w if v is not None])
     m = len(w)
     c = np.cumsum(w ** 2) / np.sum(w ** 2)
     esperado = np.arange(1, m + 1) / m
@@ -1060,7 +1106,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path, sr: Serie | None = None, desc: D
     para no repetir la identificación (la parte lenta)."""
     sr = sr or paso_serie(d)
     desc = desc or paso_descripcion(sr)
-    ident = ident or paso_identificacion(sr, desc)
+    ident = ident or paso_identificacion(sr, desc, cache=Path(carpeta).parent.parent / ".cache")
     val = val or paso_validacion(sr, desc, ident)
     final = final or paso_modelo_final(sr, desc, ident)
     pron = paso_pronostico(sr, desc, ident, final)

@@ -69,8 +69,10 @@ plt.show()
 # Para qué: decidir las diferencias (D por fuerza estacional; d por raíz unitaria con ADF y
 # Phillips-Perron al 1 %) y elegir el modelo. Candidatos: rejilla de órdenes y ARMA por
 # subconjuntos (como armasubsets). Se exige residuos sin autocorrelación, coeficientes AR y MA
-# significativos y raíces lejos del círculo unitario; luego AICc y parsimonia. Tarda 1-2 minutos.
-ident = m6.paso_identificacion(sr, desc)
+# significativos y raíces lejos del círculo unitario; luego AICc y parsimonia. Los modelos se
+# estiman en paralelo (todos los núcleos menos uno). La primera vez tarda 1-2 minutos; después,
+# si los datos y el código no cambian, se lee de outputs/.cache en un segundo.
+ident = m6.paso_identificacion(sr, desc, cache=cfg.salidas / ".cache")
 display(ident.raiz)
 display(ident.ruta)
 print("Mejores candidatos del último paso (ordenados por AICc):")

@@ -106,6 +106,9 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
       1_serie.png ... 5_pronostico.png, 6_valor_por_sede.png (solo nacional),
       7_media_varianza.png, 8_subseries_por_periodo.png, 9_validacion_supuestos.png
                               (histograma, residuo rezagado, CUSUMSQ, observado y ajustado)
+      Tiempo: los modelos candidatos se estiman en paralelo (todos los núcleos menos uno; se
+      cambia con la variable de entorno M6_NUCLEOS). La identificación queda en outputs/.cache:
+      si los datos y el código no cambian, la siguiente ejecución la lee en un segundo.
 
 Pruebas: pytest (usan los archivos de data/raw).
 
