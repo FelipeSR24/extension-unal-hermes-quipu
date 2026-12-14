@@ -756,6 +756,9 @@ def _cifras_m6(c, carpeta, pre):
             c[pre + "m6_pandemia_pct"] = num((math.exp(f["estimacion"]) - 1) * 100, 1)
             c[pre + "m6_pandemia_pct_ic"] = _ic((math.exp(f["ic95_inf"]) - 1) * 100, (math.exp(f["ic95_sup"]) - 1) * 100, 1)
             c[pre + "m6_pandemia_p"] = _p(f["p_valor"])
+            # la misma cifra como caída (sin doble negación: «una caída de 9,2 %»)
+            c[pre + "m6_caida"] = num(abs((math.exp(f["estimacion"]) - 1) * 100), 1)
+            c[pre + "m6_caida_ic"] = _ic(abs((math.exp(f["ic95_sup"]) - 1) * 100), abs((math.exp(f["ic95_inf"]) - 1) * 100), 1)
     re_ = hoja(carpeta, "M6", "resumen_efecto")
     if re_ is not None:
         f = re_.iloc[0]
@@ -769,6 +772,7 @@ def _cifras_m6(c, carpeta, pre):
     if ci is not None and len(ci):
         c[pre + "m6_n_cand"] = num(len(ci), 0)
         c[pre + "m6_cand_rango"] = _ic(ci["efecto_%"].min(), ci["efecto_%"].max(), 1)
+        c[pre + "m6_cand_caida"] = f"{num(abs(ci['efecto_%'].max()), 1)} y {num(abs(ci['efecto_%'].min()), 1)}"
         c[pre + "m6_cand_sig"] = num(int((ci["p_valor"] < 0.05).sum()), 0)
         c[pre + "m6_cand_p"] = _ic(ci["p_valor"].min(), ci["p_valor"].max(), 3)
     tf = hoja(carpeta, "M6", "transferencia", 1)
