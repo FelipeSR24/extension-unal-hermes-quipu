@@ -33,3 +33,4 @@ documento/*.toc
 documento/*.fls
 documento/*.fdb_latexmk
 documento/*.synctex.gz
+documento/*SAVE-ERROR
