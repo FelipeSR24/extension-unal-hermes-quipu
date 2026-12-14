@@ -47,7 +47,7 @@ from statsmodels.tsa.seasonal import STL  # noqa: E402
 from statsmodels.tsa.statespace.sarimax import SARIMAX  # noqa: E402
 from statsmodels.tsa.stattools import adfuller, kpss  # noqa: E402
 
-from .integracion import DatosIntegrados
+from .m0_datos import DatosIntegrados
 
 # Aislamiento preventivo obligatorio nacional: 25 de marzo a 31 de agosto de 2020.
 INTERVENCION = ("2020-04", "2020-08")
@@ -520,7 +520,7 @@ def _fechas(indice):
 
 
 def _estilo():
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
 
 
 def fig_serie(y: pd.Series, x: pd.Series, unidad_valor: str = ""):

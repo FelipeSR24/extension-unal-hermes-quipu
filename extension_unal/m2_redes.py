@@ -16,7 +16,9 @@ Métodos
    configuración bipartito): prueba z y p-valor empírico. Limitación: la Q usada es la de redes de
    un solo tipo de nodo; la modularidad bipartita de Barber (2007) sería la medida específica.
 4. Facultades que comparten clientes: proyección facultad - facultad; peso = entidades en común,
-   similitud de Jaccard = comunes / total de entidades de ambas.
+   similitud de Jaccard = comunes / total de entidades de ambas. Agrupamiento jerárquico
+   aglomerativo (enlace promedio) con distancia 1 - Jaccard y número de grupos por silueta
+   (Aprendizaje Automático; James et al., 2021): contraste de Louvain que no usa la red.
 5. Fragilidad: qué parte del valor queda en entidades que pierden a todos los directores con
    que han trabajado, si se retiran los directores de mayor valor, frente a retiros al azar
    (tolerancia a ataques dirigidos frente a fallas aleatorias; Albert, Jeong y Barabási, 2000).
@@ -33,7 +35,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-from .integracion import DatosIntegrados
+from .m0_datos import DatosIntegrados
 from .m1_capacidades import nombre_unidad, paso_bases
 
 SEMILLA = 2026
@@ -197,6 +199,61 @@ def paso_facultades(h: pd.DataFrame) -> tuple[pd.DataFrame, nx.Graph]:
     return t, F
 
 
+
+MIN_ENTIDADES_GRUPOS = 10   # facultades con menos entidades distintas no se agrupan (regla del analista)
+
+
+def grupos_por_clientes(h: pd.DataFrame, k_max: int = 8) -> tuple[pd.DataFrame | None, object]:
+    """Agrupamiento jerárquico aglomerativo de las facultades por los clientes que comparten
+    (Aprendizaje Automático; James et al., 2021, sec. 12.4.2). La distancia entre dos facultades es
+    1 - Jaccard (Jaccard, 1912): 0 si tienen exactamente las mismas entidades, 1 si no comparten
+    ninguna. Enlace promedio, porque no supone distancias euclidianas (Ward sí). El número de grupos se
+    elige por el coeficiente de silueta (Rousseeuw, 1987). Complementa a Louvain con un método visto
+    en la especialización y que no depende de la red bipartita."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+    from sklearn.metrics import silhouette_score
+    fe = h.dropna(subset=["entidad"])
+    conj = fe.groupby("unidad")["entidad"].agg(set)
+    conj = conj[conj.map(len) >= MIN_ENTIDADES_GRUPOS]
+    if len(conj) < 4:
+        return None, None
+    nombres = list(conj.index)
+    D = np.zeros((len(nombres), len(nombres)))
+    for i, j in combinations(range(len(nombres)), 2):
+        a, b = conj.iloc[i], conj.iloc[j]
+        D[i, j] = D[j, i] = 1 - len(a & b) / len(a | b)
+    Z = linkage(squareform(D, checks=False), method="average")
+    mejor = None
+    for k in range(2, min(k_max, len(nombres) - 1) + 1):
+        et = fcluster(Z, k, criterion="maxclust")
+        if len(set(et)) < 2:
+            continue
+        sil = silhouette_score(D, et, metric="precomputed")
+        if mejor is None or sil > mejor[1]:
+            mejor = (k, sil, et)
+    k, sil, et = mejor
+    out = pd.DataFrame({"unidad": nombres, "grupo": et, "entidades": [len(c) for c in conj]})
+    out = out.sort_values(["grupo", "entidades"], ascending=[True, False]).reset_index(drop=True)
+    out.attrs.update(k=k, silueta=sil, jaccard_medio=float(1 - D[np.triu_indices(len(nombres), 1)].mean()))
+    return out, (Z, nombres)
+
+
+def fig_dendrograma(Z_nombres, k: int):
+    from scipy.cluster.hierarchy import dendrogram
+    _estilo()
+    Z, nombres = Z_nombres
+    fig, ax = plt.subplots(figsize=(9, max(4, 0.22 * len(nombres))))
+    corte = Z[-(k - 1), 2] if k > 1 else None
+    dendrogram(Z, labels=[n[:45] for n in nombres], orientation="right", ax=ax, color_threshold=corte,
+               above_threshold_color="#999999", leaf_font_size=7)
+    if corte is not None:
+        ax.axvline(corte, color="#c00000", ls="--", lw=0.8)
+    ax.set_xlabel("Distancia (1 - Jaccard), enlace promedio")
+    ax.set_title(f"Facultades agrupadas por los clientes que comparten ({k} grupos; línea roja: corte)")
+    fig.tight_layout()
+    return fig
+
 # ----------------------------------------------------------------------------
 # Paso 5. Fragilidad
 # ----------------------------------------------------------------------------
@@ -236,7 +293,7 @@ PALETA = ["#1f4e79", "#c55a11", "#548235", "#7030a0", "#bf9000", "#2e75b6", "#c0
 
 
 def _estilo():
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
 
 
 def fig_red(gc: nx.Graph, com: list, etiquetas: int = 8):
@@ -359,6 +416,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     comunidades, com, q_pesos = paso_comunidades(gc, e)
     prueba = prueba_modularidad(gc)
     fac_t, F = paso_facultades(h)
+    grupos, arbol = grupos_por_clientes(h)
     frag = paso_fragilidad(e)
 
     est += [("Comunidades de Louvain en el componente principal", len(com)),
@@ -378,13 +436,44 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
                         (fig_facultades(F, minimo), "3_facultades_comparten.png"),
                         (fig_fragilidad(frag), "4_fragilidad.png")):
         figuras.append(carpeta / nombre); fig.savefig(figuras[-1]); plt.close(fig)
+    if grupos is not None:
+        fig = fig_dendrograma(arbol, grupos.attrs["k"])
+        figuras.append(carpeta / "5_dendrograma_facultades.png"); fig.savefig(figuras[-1]); plt.close(fig)
 
     dir_c = cen[cen["tipo"] == "director"].drop(columns="tipo").head(20)
     ent_c = cen[cen["tipo"] == "entidad"].drop(columns="tipo").head(20)
     tablas = {"estructura": estructura, "directores_centrales": dir_c, "entidades_centrales": ent_c,
               "comunidades": comunidades.head(20), "facultades_comparten": fac_t, "fragilidad": frag}
     lectura = _lectura(d, h, e, G, estructura, cen, comunidades, prueba, fac_t, frag, F, minimo)
+    if grupos is not None:
+        tablas["grupos_por_clientes"] = grupos
+        i = lectura.find("6. FRAGILIDAD")
+        lectura = lectura[:i] + _lectura_grupos(grupos) + "\n" + lectura[i:]
     return Resultado(tablas, figuras, lectura)
+
+
+def _lectura_grupos(g: pd.DataFrame) -> str:
+    lineas = "\n".join(f"  - Grupo {k}: {', '.join(v['unidad'].head(5))}{' y otras' if len(v) > 5 else ''} ({len(v)} unidades)."
+                        for k, v in g.groupby("grupo"))
+    return f"""5b. GRUPOS DE FACULTADES POR CLIENTES COMPARTIDOS (hoja grupos_por_clientes, figura 5)
+- Método del curso de Aprendizaje Automático: agrupamiento jerárquico aglomerativo con distancia
+  1 - Jaccard entre los conjuntos de entidades de cada facultad (con al menos {MIN_ENTIDADES_GRUPOS} entidades) y enlace
+  promedio. Número de grupos por el coeficiente de silueta: k = {g.attrs['k']} (silueta = {g.attrs['silueta']:.2f}).
+- El índice de Jaccard medio entre facultades es {g.attrs['jaccard_medio']:.3f}: comparten muy pocos clientes, así que los
+  grupos son débiles{' (silueta menor que 0,25: no hay una estructura clara)' if g.attrs['silueta'] < 0.25 else ''}.
+{lineas}
+- Lectura: {_lectura_sedes(g)} Este método no usa la red de directores, solo los clientes de cada
+  facultad, así que sirve de contraste para las comunidades de Louvain.
+"""
+
+
+def _lectura_sedes(g: pd.DataFrame) -> str:
+    if not g["unidad"].str.contains(" - ").all():
+        return "los grupos reúnen facultades que atienden a las mismas entidades."
+    sede = g["unidad"].str.split(" - ").str[0]
+    puros = sum(sede[g["grupo"] == k].nunique() == 1 for k in g["grupo"].unique())
+    return (f"{puros} de los {g['grupo'].nunique()} grupos reúnen facultades de una sola sede: los clientes se "
+            "comparten sobre todo dentro de cada sede.")
 
 
 def _texto_p(prueba: dict) -> str:

@@ -1,40 +1,35 @@
-"""Documento final del Trabajo Final en Word, armado con los resultados del análisis.
+"""Exporta los resultados al documento en LaTeX (carpeta documento/).
 
-Uso (desde la carpeta del proyecto, después de python -m extension_unal):
-    python -m extension_unal.documento                     # usa la carpeta de resultados más reciente
-    python -m extension_unal.documento --resultados outputs/20261104_NACIONAL
+Uso (después de python -m extension_unal):
+    python -m extension_unal.latex                   # usa la carpeta de resultados más reciente
+    python -m extension_unal.latex --resultados outputs/20261104_NACIONAL
 
-Para qué: que el texto, las tablas, las figuras y las cifras salgan juntos y siempre coincidan
-con el último análisis. Las 12 pautas del Trabajo Final (2026-09-24_Pautas_Trabajo_Final_V1) son
-las secciones del documento:
-  - Las secciones que redacta el autor (título, resumen, introducción, justificación, objetivos,
-    metodología, referente teórico, conclusiones, trabajos futuros y bibliografía) se leen de
-    documento/textos/*.txt. Las cifras se escriben como {{clave}} y se reemplazan por el valor del
-    último análisis (función cifras), así el texto no queda desactualizado.
-  - La aplicación (pauta 8) se arma sola: descripción de los datos, diccionario de variables,
-    análisis descriptivo y los resultados de cada módulo (lectura, tablas editadas y figuras).
-  - Las tablas se elaboran a partir de los Excel (no se pegan salidas del programa, pauta 8) y las
-    figuras y tablas se numeran en orden, con título y nota (fuente y lectura), al estilo APA 7.
-
-Formato de documento/textos/*.txt:
-  - Línea en blanco: separa párrafos.
-  - "## Título": subtítulo dentro de la sección.  "- texto": viñeta.
-  - "%% texto": nota para el autor; no sale en el documento.
-  - {{clave}}: cifra del análisis (la lista de claves está en la función cifras).
-
-Requiere python-docx (pip install python-docx).
+Para qué: que el documento (documento/main.tex) tome las cifras, tablas y figuras del último
+análisis sin copiarlas a mano. Escribe:
+  documento/figuras/<módulo>_<n>_<nombre>.png    figuras a 300 ppp, con nombre claro
+  documento/generado/cifras.tex                   \\cifra{clave}: cifras clave para el texto
+  documento/generado/datos.tex                    proyectos por sistema, diccionario y descriptivo
+  documento/generado/M0.tex ... M6.tex            por módulo: lectura (interpretación), tablas
+                                                  editadas (booktabs, formato colombiano) y figuras
+                                                  con \\label{fig:M3_1}, \\label{tab:M3_curvas}, ...
+main.tex los incluye con \\input. Las carpetas figuras/ y generado/ tienen datos institucionales
+agregados: no se versionan (.gitignore); se suben a Overleaf junto con main.tex y referencias.bib.
+Compila con pdfLaTeX o LuaLaTeX y biber (Overleaf: Menú > Compiler).
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import shutil
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-RAIZ = Path(__file__).resolve().parents[2]
-TEXTOS = RAIZ / "documento" / "textos"
+
+RAIZ = Path(__file__).resolve().parents[1]          # carpeta del proyecto
+DESTINO = RAIZ / "documento"
 
 # ----------------------------------------------------------------------------
 # Catálogo: qué figura y qué tabla va en cada sección, con su título y su nota
@@ -67,6 +62,8 @@ FIGURAS = {
         "Cola larga: pocos actores concentran muchas relaciones."),
     "M2_redes/3_facultades_comparten.png": ("Facultades que comparten entidades contratantes (Jaccard)",
         "Índice de Jaccard entre los conjuntos de entidades de cada par de facultades."),
+    "M2_redes/5_dendrograma_facultades.png": ("Agrupamiento jerárquico de las facultades por clientes compartidos",
+        "Distancia 1 - Jaccard y enlace promedio; la línea roja marca el corte elegido por silueta."),
     "M2_redes/4_fragilidad.png": ("Fragilidad: valor que se conserva al retirar directores",
         "Retiro dirigido (de mayor valor) frente a retiro al azar con su intervalo."),
     "M3_supervivencia/1_liquidacion_total.png": ("Curva de Kaplan-Meier del tiempo hasta la liquidación",
@@ -111,9 +108,17 @@ TABLAS = {
            ("M0_calidad.xlsx", "discrepancias", "Discrepancias entre sistemas por sede",
             "Porcentaje con IC 95 %; la última fila es la prueba chi-cuadrado de asociación con la sede.", 15, None)],
     "M1": [("M1_capacidades.xlsx", "portafolio", "Portafolio de servicios de extensión", "Valor en SMMLV del año de inicio.", 12, None),
+           ("M1_capacidades.xlsx", "anova_valor", "ANOVA del logaritmo del valor por tipo de servicio y validación de supuestos",
+            "Si Levene rechaza varianzas iguales, la decisión se toma con el ANOVA de Welch; Kruskal-Wallis la confirma sin suponer normalidad.",
+            6, ["prueba", "estadistico", "p_valor", "lectura"]),
+           ("M1_capacidades.xlsx", "grupos_facultades", "Grupos de facultades por su perfil de contratos (k-medias)",
+            "Perfiles con la métrica chi-cuadrado; número de grupos por el coeficiente de silueta.", 20,
+            ["unidad", "grupo", "contratos"]),
            ("M1_capacidades.xlsx", "concentracion", "Concentración del valor (Gini y HHI)",
-            "Gini con IC 95 % por bootstrap; HHI con los umbrales de las Merger Guidelines de 2023.", 6, None)],
+            "Gini con IC 95 % por bootstrap; HHI > 1.800 es altamente concentrado (Merger Guidelines de 2023, guía 1).", 6, None)],
     "M2": [("M2_redes.xlsx", "estructura", "Estructura de la red director-entidad", "", 25, None),
+           ("M2_redes.xlsx", "grupos_por_clientes", "Grupos de facultades por clientes compartidos (jerárquico)",
+            "Distancia 1 - Jaccard, enlace promedio; facultades con al menos 10 entidades.", 25, None),
            ("M2_redes.xlsx", "fragilidad", "Fragilidad de la red al retirar directores", "Retiro dirigido frente a retiro al azar.", 12, None)],
     "M3": [("M3_supervivencia.xlsx", "poblacion", "Población del análisis de supervivencia", "", 12, None),
            ("M3_supervivencia.xlsx", "curvas", "Tiempo hasta la liquidación por grupo (Kaplan-Meier)",
@@ -140,15 +145,6 @@ TABLAS = {
            ("M6_series.xlsx", "validacion", "Error de pronóstico del último año frente a modelos de referencia", "", 5, None),
            ("M6_series.xlsx", "pronostico", "Pronóstico de los próximos 12 meses", "Millones de pesos constantes.", 13, None)],
 }
-
-SECCIONES_AUTOR = [  # (pauta, título, archivo)
-    (2, "Resumen", "02_resumen.txt"),
-    (3, "Introducción", "03_introduccion.txt"),
-    (4, "Justificación", "04_justificacion.txt"),
-    (5, "Objetivos", "05_objetivos.txt"),
-    (6, "Metodología", "06_metodologia.txt"),
-    (7, "Referente teórico", "07_referente_teorico.txt"),
-]
 
 
 # ----------------------------------------------------------------------------
@@ -177,7 +173,7 @@ def a_espanol(texto: str) -> str:
     entera distinta de cero (24.394, como lo escribe M6)."""
     def cambiar(m):
         t = m.group(1)
-        if re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", t):                  # 14,466 o 1,886,379.5
+        if re.fullmatch(r"-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?", t):              # 14,466 o 1,886,379.5 (no 0,639)
             return t.replace(",", "§").replace(".", ",").replace("§", ".")
         if re.fullmatch(r"-?[1-9]\d{0,2}(\.\d{3})+", t):                     # 24.394: ya en español
             return t
@@ -281,165 +277,6 @@ def cifras(carpeta: Path) -> dict[str, str]:
     return c
 
 
-# ----------------------------------------------------------------------------
-# Construcción del documento
-# ----------------------------------------------------------------------------
-
-class Documento:
-    """Envoltorio de python-docx que numera figuras y tablas."""
-
-    def __init__(self):
-        from docx import Document
-        from docx.shared import Cm, Pt
-        self.doc = Document()
-        self.Pt, self.Cm = Pt, Cm
-        estilo = self.doc.styles["Normal"]
-        estilo.font.name = "Calibri"
-        estilo.font.size = Pt(11)
-        for s in self.doc.sections:
-            s.top_margin = s.bottom_margin = s.left_margin = s.right_margin = Cm(2.5)
-        self.n_fig = 0
-        self.n_tab = 0
-        self.figuras_por_modulo: dict[str, dict[int, int]] = {}
-
-    def titulo(self, texto, nivel=1):
-        self.doc.add_heading(texto, level=nivel)
-
-    def parrafo(self, texto, negrita=False, cursiva=False, tamano=None, alinear=None):
-        from docx.enum.text import WD_ALIGN_PARAGRAPH
-        p = self.doc.add_paragraph()
-        r = p.add_run(texto)
-        r.bold, r.italic = negrita, cursiva
-        if tamano:
-            r.font.size = self.Pt(tamano)
-        if alinear == "centro":
-            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        elif alinear == "justificado":
-            p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        return p
-
-    def vineta(self, texto):
-        self.doc.add_paragraph(texto, style="List Bullet")
-
-    def tabla_contenido(self):
-        """Campo de tabla de contenido: Word lo llena al abrir (o con clic derecho > Actualizar campo)."""
-        from docx.oxml import OxmlElement
-        from docx.oxml.ns import qn
-        p = self.doc.add_paragraph()
-        fld = OxmlElement("w:fldSimple")
-        fld.set(qn("w:instr"), 'TOC \\o "1-3" \\h \\z \\u')
-        r = OxmlElement("w:r")
-        t = OxmlElement("w:t")
-        t.text = "Clic derecho > Actualizar campo para ver la tabla de contenido."
-        r.append(t)
-        fld.append(r)
-        p._p.append(fld)
-
-    def salto(self):
-        from docx.enum.text import WD_BREAK
-        self.doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
-
-    def _rotulo(self, texto, titulo):
-        """Número y título juntos y pegados a lo que sigue (no quedan solos al final de una página)."""
-        for p in (self.parrafo(texto, negrita=True), self.parrafo(titulo, cursiva=True)):
-            p.paragraph_format.keep_with_next = True
-
-    def figura(self, ruta: Path, titulo: str, nota: str, fuente: str):
-        self.n_fig += 1
-        self._rotulo(f"Figura {self.n_fig}", titulo)
-        self.doc.add_picture(str(ruta), width=self.Cm(16))
-        self.parrafo(f"Nota. {nota} {fuente}".strip(), tamano=9)
-        return self.n_fig
-
-    def tabla(self, df: pd.DataFrame, titulo: str, nota: str, fuente: str):
-        self.n_tab += 1
-        self._rotulo(f"Tabla {self.n_tab}", titulo)
-        t = self.doc.add_table(rows=1, cols=len(df.columns))
-        t.style = "Table Grid"
-        for j, col in enumerate(df.columns):
-            celda = t.rows[0].cells[j]
-            celda.text = ""
-            r = celda.paragraphs[0].add_run(str(col).replace("_", " "))
-            r.bold = True
-            r.font.size = self.Pt(8)
-        for fila in df.itertuples(index=False):
-            celdas = t.add_row().cells
-            for j, v in enumerate(fila):
-                celdas[j].text = ""
-                r = celdas[j].paragraphs[0].add_run(num(v) if not isinstance(v, str) else a_espanol(v))
-                r.font.size = self.Pt(8)
-        self.parrafo(f"Nota. {nota} {fuente}".strip(), tamano=9)
-        return self.n_tab
-
-    def texto_autor(self, archivo: Path, valores: dict[str, str]):
-        """Inserta un texto del autor (formato en el docstring del módulo)."""
-        if not archivo.exists():
-            self.parrafo(f"[Pendiente: escribir {archivo.name}]", cursiva=True)
-            return
-        bloque: list[str] = []
-
-        def volcar():
-            if bloque:
-                self.parrafo(" ".join(bloque), alinear="justificado")
-                bloque.clear()
-        for linea in archivo.read_text(encoding="utf-8").splitlines():
-            linea = re.sub(r"\{\{(\w+)\}\}", lambda m: valores.get(m.group(1), f"[[{m.group(1)}]]"), linea.rstrip())
-            if linea.startswith("%%"):
-                continue
-            if not linea.strip():
-                volcar()
-            elif linea.startswith("## "):
-                volcar()
-                self.titulo(linea[3:], 2)
-            elif linea.startswith("- "):
-                volcar()
-                self.vineta(linea[2:])
-            else:
-                bloque.append(linea.strip())
-        volcar()
-
-    def lectura(self, texto: str, mapa_figuras: dict[int, int]):
-        """Inserta la lectura de un módulo: sus secciones como subtítulos, sus viñetas como viñetas,
-        las cifras en formato colombiano y las figuras con la numeración del documento."""
-        def renumerar(m):
-            nums = [int(n) for n in re.findall(r"\d+", m.group(2))]
-            nuevos = [str(mapa_figuras.get(n, n)) for n in nums]
-            if len(nuevos) == 1:
-                return f"{m.group(1)} {nuevos[0]}"
-            return f"{m.group(1)} {', '.join(nuevos[:-1])} y {nuevos[-1]}"
-        lineas = texto.splitlines()[3:]          # sin el encabezado (título, alcance y línea en blanco)
-        bloque: list[str] = []
-        tipo = ["parrafo"]                        # el bloque en curso es un párrafo o una viñeta
-
-        def volcar():
-            if bloque:
-                (self.vineta if tipo[0] == "vineta" else
-                 lambda t: self.parrafo(t, alinear="justificado"))(" ".join(bloque))
-                bloque.clear()
-        for linea in lineas:
-            linea = a_espanol(re.sub(r"\b(figuras?) (\d+(?:, \d+)*(?: y \d+)?)", renumerar, linea.rstrip()))
-            if not linea.strip():
-                volcar()
-            elif re.match(r"^\d+[a-z]?\. [A-ZÁÉÍÓÚÑ¿]", linea):
-                volcar()
-                self.titulo(linea, 3)
-            elif linea.lstrip().startswith("- "):
-                volcar()
-                tipo[0] = "vineta"
-                bloque.append(linea.strip()[2:])
-            elif linea.startswith(" ") and bloque:          # continuación de la línea anterior
-                bloque.append(linea.strip())
-            else:
-                if tipo[0] == "vineta":
-                    volcar()
-                tipo[0] = "parrafo"
-                bloque.append(linea.strip())
-        volcar()
-
-    def guardar(self, ruta: Path):
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        self.doc.save(str(ruta))
-
 
 def _carpeta_reciente(salidas: Path) -> Path:
     candidatas = sorted([p for p in salidas.glob("*_NACIONAL") if p.is_dir()]) or \
@@ -453,110 +290,282 @@ def _tabla_df(carpeta: Path, modulo: str, archivo: str, hoja: str, filas: int, c
     df = _hoja(carpeta, modulo, archivo, hoja)
     if df is None:
         return None
+    vacias = df.index[df.isna().all(axis=1)]
+    if len(vacias):                       # hoja con varias tablas apiladas: solo la primera
+        df = df.loc[: vacias[0] - 1]
     if columnas:
         df = df[[c for c in columnas if c in df.columns]]
     df = df.dropna(how="all").head(filas)
     return df.dropna(axis=1, how="all")
 
 
-def generar(carpeta: Path, salida: Path, textos: Path = TEXTOS) -> Path:
+
+# ----------------------------------------------------------------------------
+# LaTeX
+# ----------------------------------------------------------------------------
+
+# Caracteres que LaTeX interpreta y símbolos que pdfLaTeX no trae por defecto
+_ESCAPE = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_",
+           "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+_UNICODE = {"≤": r"$\leq$", "≥": r"$\geq$", "×": r"$\times$", "→": r"$\rightarrow$", "−": "-",
+            "±": r"$\pm$", "²": r"\textsuperscript{2}", "χ": r"$\chi$", "κ": r"$\kappa$",
+            "≈": r"$\approx$", "…": "...", "–": "--", "—": "---", "“": "``", "”": "''", "’": "'",
+            "·": r"$\cdot$", "λ": r"$\lambda$", "θ": r"$\theta$", "φ": r"$\phi$", "μ": r"$\mu$",
+            "σ": r"$\sigma$", "ρ": r"$\rho$", "α": r"$\alpha$", "β": r"$\beta$", "√": r"$\surd$",
+            "\u00a0": "~", "\u2009": r"\,", "\u202f": r"\,"}
+
+
+def tex(texto) -> str:
+    """Texto con los caracteres especiales de LaTeX escapados y los números en formato colombiano."""
+    s = a_espanol(str(texto)) if not isinstance(texto, (int, float)) else num(texto)
+    s = "".join(_ESCAPE.get(c, c) for c in s)
+    return "".join(_UNICODE.get(c, c) for c in s)
+
+
+def _celda(v) -> str:
+    return tex(v) if isinstance(v, str) else (num(v) if pd.notna(v) else "")
+
+
+def _ancho_columnas(df: pd.DataFrame) -> tuple[str, list[int]]:
+    """Columnas cortas alineadas (r si son números, l si son texto) y columnas de texto largo con
+    ancho proporcional (X, sin justificar). El ancho de una columna lo fijan sus valores y la palabra
+    más larga del encabezado: así el encabezado se parte en líneas y no ensancha la tabla."""
+    specs, anchos = [], []
+    for c in df.columns:
+        valores = max([len(_celda(v)) for v in df[c]] + [1])
+        palabra = max(len(w) for w in str(c).replace("_", " ").split() or [""])
+        ancho = max(valores, palabra, 4)
+        numerica = pd.api.types.is_numeric_dtype(df[c])
+        if ancho <= 24:
+            specs.append("r" if numerica else "l")
+        else:
+            specs.append(r">{\raggedright\arraybackslash}X")
+        anchos.append(min(ancho, 24))
+    if not any("X" in sp for sp in specs):   # que la tabla ocupe el ancho de la página
+        k = int(np.argmax(anchos))
+        specs[k] = r">{\raggedright\arraybackslash}X"
+    return "".join(specs), anchos
+
+
+def _encabezado(nombre: str, ancho: int) -> str:
+    """Encabezado partido en líneas de hasta `ancho` caracteres (tabular anidado)."""
+    palabras, lineas, actual = tex(str(nombre).replace("_", " ")).split(), [], ""
+    for w in palabras:
+        if actual and len(actual) + 1 + len(w) > max(ancho, 6):
+            lineas.append(actual); actual = w
+        else:
+            actual = f"{actual} {w}".strip()
+    lineas.append(actual)
+    if len(lineas) == 1:
+        return r"\textbf{" + lineas[0] + "}"
+    return r"\textbf{\begin{tabular}[b]{@{}l@{}}" + r" \\ ".join(lineas) + r"\end{tabular}}"
+
+
+def tabla_tex(df: pd.DataFrame, titulo: str, nota: str, etiqueta: str, fuente: str) -> str:
+    """Tabla con título arriba, nota abajo y salto de página si es larga (xltabular + booktabs).
+    Si las columnas no caben con letra pequeña, se usa una letra menor."""
+    spec, anchos = _ancho_columnas(df)
+    total = sum(anchos) + 2 * len(anchos)
+    letra = r"\footnotesize" if total <= 105 else (r"\scriptsize" if total <= 130 else r"\tiny")
+    cab = " & ".join(_encabezado(c, a) for c, a in zip(df.columns, anchos, strict=True)) + r" \\"
+    es_p = [("p_valor" in str(c)) or str(c).lower() in {"p", "p valor"} for c in df.columns]
+    def celda(v, p):
+        if p and isinstance(v, (int, float)) and pd.notna(v) and v < 0.001:
+            return r"$<$ 0,001"
+        return _celda(v)
+    filas = "\n".join(" & ".join(celda(v, p) for v, p in zip(fila, es_p, strict=True)) + r" \\"
+                       for fila in df.itertuples(index=False))
+    return (f"\\begingroup{letra}\\setlength{{\\tabcolsep}}{{4pt}}\n"
+            f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}\n"
+            f"\\caption{{{tex(titulo)}}}\\label{{{etiqueta}}}\\\\\n\\toprule\n{cab}\n\\midrule\n\\endfirsthead\n"
+            f"\\toprule\n{cab}\n\\midrule\n\\endhead\n\\bottomrule\n\\endfoot\n{filas}\n\\end{{xltabular}}\n"
+            f"\\vspace{{-1.5ex}}\\par\\textit{{Nota.}} {tex(nota)} {tex(fuente)}\\par\\endgroup\n\\bigskip\n")
+
+
+def figura_tex(archivo: str, titulo: str, nota: str, etiqueta: str, fuente: str) -> str:
+    return (f"\\begin{{figure}}[htbp]\n\\centering\n\\caption{{{tex(titulo)}}}\\label{{{etiqueta}}}\n"
+            f"\\includegraphics[width=\\linewidth,height=0.42\\textheight,keepaspectratio]{{figuras/{archivo}}}\n"
+            f"\\par\\footnotesize\\textit{{Nota.}} {tex(nota)} {tex(fuente)}\n\\end{{figure}}\n")
+
+
+_SIGLAS = {"ANOVA", "UNSPSC", "HHI", "RUP", "IPC", "AFT", "KPSS", "ADF", "STL", "ARIMA", "SARIMA", "AUC",
+           "CUSUMSQ", "ARCH", "AIC", "AICC", "BIC", "DANE", "SMMLV", "O/E", "IC", "MAPE", "Q", "C", "KM",
+           "M0", "M1", "M2", "M3", "M4", "M5", "M6", "PP", "FAC", "FACP", "HERMES", "QUIPU", "UNAL"}
+
+
+def _titulo_oracion(titulo: str) -> str:
+    """Título en mayúsculas a tipo oración, sin tocar siglas ni etiquetas de \\ref."""
+    def palabra(m):
+        w = m.group(0)
+        if w.upper() in _SIGLAS:
+            return {"AICC": "AICc", "HERMES": "Hermes", "QUIPU": "Quipu"}.get(w.upper(), w)
+        return w.lower()
+    partes = re.split(r"(\\ref\{[^}]*\})", titulo)
+    out = "".join(p if p.startswith("\\ref") else re.sub(r"[A-Za-zÁÉÍÓÚÑÜáéíóúñü/0-9]+", palabra, p) for p in partes)
+    i = next((k for k, ch in enumerate(out) if ch.isalpha()), None)
+    return out if i is None else out[:i] + out[i].upper() + out[i + 1:]
+
+
+def lectura_tex(texto: str, modulo: str) -> str:
+    """La lectura de un módulo en LaTeX: sus secciones como \\paragraph, las viñetas como itemize y
+    las figuras citadas con \\ref (figura 3 -> figura~\\ref{fig:M3_3})."""
+    def ref(m):
+        nums = re.findall(r"\d+", m.group(2))
+        refs = [f"\\ref{{fig:{modulo}_{n}}}" for n in nums]
+        palabra = "figura" if len(refs) == 1 else "figuras"
+        return f"{palabra}~" + (refs[0] if len(refs) == 1 else ", ".join(refs[:-1]) + " y " + refs[-1])
+    # La llave de directores es confidencial: en el documento no se nombra el archivo
+    texto = re.sub(r"La llave código-nombre está en\s+CONFIDENCIAL_\S+ es solo para uso interno y no debe ir en informes\.",
+                   "La llave código-nombre es confidencial y no forma parte de este documento.", texto)
+    salida, bloque, en_lista = [], [], False
+
+    def volcar():
+        nonlocal en_lista
+        if bloque:
+            txt = " ".join(bloque)
+            salida.append(("  \\item " + txt) if en_lista else txt + "\n")
+            bloque.clear()
+
+    for linea in texto.splitlines()[3:]:
+        linea = linea.rstrip()
+        marcadores = []
+
+        def guardar(m):
+            marcadores.append(ref(m))
+            return f"@@REF{len(marcadores) - 1}@@"
+        linea = re.sub(r"\b(figuras?) (\d+(?:, \d+)*(?: y \d+)?)", guardar, linea)
+        linea = tex(linea)
+        for i, r in enumerate(marcadores):
+            linea = linea.replace(f"@@REF{i}@@", r)
+        if not linea.strip():
+            volcar()
+            if en_lista:
+                salida.append("\\end{itemize}\n")
+                en_lista = False
+        elif re.match(r"^\d+[a-z]?\. ", linea) and linea.split(". ", 1)[1][:3].isupper():
+            volcar()
+            if en_lista:
+                salida.append("\\end{itemize}")
+                en_lista = False
+            titulo = linea.split(". ", 1)[1]
+            salida.append(f"\\paragraph{{{_titulo_oracion(titulo)}}}")
+        elif linea.lstrip().startswith("- "):
+            volcar()
+            if not en_lista:
+                salida.append("\\begin{itemize}")
+                en_lista = True
+            bloque.append(linea.strip()[2:])
+        elif linea.startswith(" ") and bloque:
+            bloque.append(linea.strip())
+        else:   # texto corrido: continúa el párrafo, salvo que venga de una lista
+            if en_lista:
+                volcar()
+                salida.append("\\end{itemize}")
+                en_lista = False
+            bloque.append(linea.strip())
+    volcar()
+    if en_lista:
+        salida.append("\\end{itemize}")
+    return "\n".join(salida) + "\n"
+
+
+def exportar(carpeta: Path, destino: Path = DESTINO, sufijo: str = "", modulos: list[str] | None = None,
+             figuras: dict[str, list[str]] | None = None) -> Path:
+    """Escribe en documento/generado/ las cifras, tablas y figuras de una carpeta de resultados.
+    Con sufijo (p. ej. "MZL" para el anexo de Manizales) solo exporta los módulos pedidos, con
+    archivos, figuras y etiquetas propias (M3MZL.tex, fig:M3MZL_1), sin lectura ni cifras."""
+    gen, figs_dir = destino / "generado", destino / "figuras"
+    gen.mkdir(parents=True, exist_ok=True)
+    figs_dir.mkdir(parents=True, exist_ok=True)
     v = cifras(carpeta)
     fuente = f"Elaboración propia con datos de Hermes y Quipu, corte {v['corte']}."
-    D = Documento()
+    if sufijo:
+        return _exportar_anexo(carpeta, gen, figs_dir, sufijo, modulos or [], figuras or {}, fuente)
 
-    # 1. Título (portada)
-    portada = textos / "01_portada.txt"
-    lineas = [l.strip() for l in portada.read_text(encoding="utf-8").splitlines()
-              if l.strip() and not l.startswith("%%")] if portada.exists() else ["[Título]"]
-    D.parrafo(lineas[0], negrita=True, tamano=16, alinear="centro")
-    for l in lineas[1:]:
-        D.parrafo(re.sub(r"\{\{(\w+)\}\}", lambda m: v.get(m.group(1), m.group(0)), l), alinear="centro")
-    D.salto()
-    D.titulo("Contenido", 1)
-    D.tabla_contenido()
-    D.salto()
+    # Cifras para el texto: \cifra{clave}
+    lineas = ["% Generado por python -m extension_unal.latex: no editar a mano.",
+              r"\providecommand{\cifra}[1]{\ifcsname cifra@#1\endcsname\csname cifra@#1\endcsname"
+              r"\else\textbf{[#1]}\fi}"]
+    lineas += [f"\\expandafter\\def\\csname cifra@{k}\\endcsname{{{tex(val)}}}" for k, val in v.items()]
+    (gen / "cifras.tex").write_text("\n".join(lineas) + "\n", encoding="utf-8")
 
-    # 2-7. Secciones del autor
-    for _, nombre, archivo in SECCIONES_AUTOR:
-        D.titulo(nombre, 1)
-        D.texto_autor(textos / archivo, v)
-
-    # 8. Aplicación
-    D.titulo("Aplicación", 1)
-    D.titulo("Descripción de los datos y su fuente", 2)
-    D.texto_autor(textos / "08_datos.txt", v)
-    ind = _tabla_df(carpeta, "M0_calidad", "M0_calidad.xlsx", "indicadores_clave", 20, None)
-    if ind is not None:
-        D.tabla(ind, "Proyectos por sistema de información y etapa", "", fuente)
-    D.titulo("Diccionario de variables", 2)
-    D.parrafo("Variables de análisis construidas a partir de las columnas de Hermes, Quipu y RUP. El diccionario "
-              "de las columnas originales de cada archivo está en el anexo (docs/DICCIONARIO_Y_DIAGNOSTICO_DATOS_"
-              "HERMES_QUIPU.txt).", alinear="justificado")
-    dic = _tabla_df(carpeta, "M0_calidad", "M0_calidad.xlsx", "diccionario_variables", 60,
-                    ["variable", "calculo", "tipo_y_escala", "unidad", "categorias_o_rango", "usada_en"])
-    if dic is not None:
-        D.tabla(dic, "Diccionario de variables de análisis", "Tipo y escala de medición, unidad y categorías.", fuente)
-    D.titulo("Análisis descriptivo", 2)
-    desc = _tabla_df(carpeta, "M0_calidad", "M0_calidad.xlsx", "descriptivo", 12,
-                     ["variable", "unidad", "n", "%_faltantes", "media", "desv_estandar", "Q1", "mediana", "Q3",
-                      "asimetria", "%_atipicos"])
-    if desc is not None:
-        D.tabla(desc, "Estadísticas descriptivas de las variables cuantitativas",
-                "Atípicos por la regla de Tukey (1977).", fuente)
-    for clave in ("M0_calidad/1_valor_y_duracion.png", "M0_calidad/2_tiempo_hasta_liquidar.png"):
+    # Datos, diccionario y descriptivo (sección 8.1 a 8.3)
+    partes = []
+    for hoja, titulo, nota, etiqueta, cols, filas in [
+            ("indicadores_clave", "Proyectos por sistema de información y etapa", "", "tab:datos", None, 20),
+            ("diccionario_variables", "Diccionario de variables de análisis",
+             "Tipo y escala de medición, unidad y categorías de cada variable.", "tab:diccionario",
+             ["variable", "calculo", "tipo_y_escala", "unidad", "categorias_o_rango"], 60),
+            ("descriptivo", "Estadísticas descriptivas de las variables cuantitativas",
+             "Atípicos por la regla de Tukey.", "tab:descriptivo",
+             ["variable", "n", "%_faltantes", "media", "desv_estandar", "Q1", "mediana", "Q3", "asimetria", "%_atipicos"], 12)]:
+        df = _tabla_df(carpeta, "M0_calidad", "M0_calidad.xlsx", hoja, filas, cols)
+        if df is not None:
+            partes.append(tabla_tex(df, titulo, nota, etiqueta, fuente))
+    for n, clave in ((1, "M0_calidad/1_valor_y_duracion.png"), (2, "M0_calidad/2_tiempo_hasta_liquidar.png")):
         if (carpeta / clave).exists():
-            D.figura(carpeta / clave, *FIGURAS[clave], fuente)
+            nombre = f"M0_{Path(clave).name}"
+            shutil.copy(carpeta / clave, figs_dir / nombre)
+            partes.append(figura_tex(nombre, *FIGURAS[clave], f"fig:M0_{n}", fuente))
+    (gen / "datos.tex").write_text("\n".join(partes), encoding="utf-8")
 
-    for modulo, codigo, nombre in MODULOS:
+    # Un archivo por módulo
+    for modulo, codigo, _ in MODULOS:
         dir_mod = carpeta / modulo
         if not dir_mod.exists():
             continue
-        D.titulo(f"{codigo}. {nombre}", 2)
-        # figuras del módulo: se numeran antes de la lectura para poder citarlas
-        figs = sorted(dir_mod.glob("*.png"), key=lambda p: int(p.name.split("_")[0]))
-        if codigo == "M0":
-            figs = []                            # ya se presentaron en el análisis descriptivo
-        orden_m6 = [1, 7, 8, 2, 3, 4, 9, 5, 6]  # orden lógico de Box-Jenkins
-        if codigo == "M6":
-            figs = sorted(figs, key=lambda p: orden_m6.index(int(p.name.split("_")[0])))
-        mapa = {int(f.name.split("_")[0]): D.n_fig + i + 1 for i, f in enumerate(figs)}
-        if codigo == "M0":
-            mapa = {1: 1, 2: 2}
+        partes = []
         lect = next(dir_mod.glob("*lectura*.txt"), None)
-        D.titulo("Resultados e interpretación", 3)
         if lect:
-            D.lectura(lect.read_text(encoding="utf-8"), mapa)
-        D.titulo("Tablas y figuras", 3)
+            partes.append(lectura_tex(lect.read_text(encoding="utf-8"), codigo))
         for archivo, hoja, titulo, nota, filas, cols in TABLAS.get(codigo, []):
             df = _tabla_df(carpeta, modulo, archivo, hoja, filas, cols)
             if df is not None and len(df):
-                D.tabla(df, titulo, nota, fuente)
-        for f in figs:
-            clave = f"{modulo}/{f.name}"
-            titulo, nota = FIGURAS.get(clave, (f.stem.split("_", 1)[1].replace("_", " ").capitalize(), ""))
-            D.figura(f, titulo, nota, fuente)
+                partes.append(tabla_tex(df, titulo, nota, f"tab:{codigo}_{hoja}", fuente))
+        if codigo != "M0":
+            for f in sorted(dir_mod.glob("*.png"), key=lambda p: int(p.name.split("_")[0])):
+                nombre = f"{codigo}_{f.name}"
+                shutil.copy(f, figs_dir / nombre)
+                titulo, nota = FIGURAS.get(f"{modulo}/{f.name}", (f.stem.split("_", 1)[1].replace("_", " ").capitalize(), ""))
+                partes.append(figura_tex(nombre, titulo, nota, f"fig:{codigo}_{f.name.split('_')[0]}", fuente))
+        (gen / f"{codigo}.tex").write_text("\n".join(partes), encoding="utf-8")
+    return destino
 
-    # 9. Conclusiones, 10. Anexo, 11. Trabajos futuros, 12. Bibliografía
-    D.titulo("Conclusiones", 1)
-    D.texto_autor(textos / "09_conclusiones.txt", v)
-    D.titulo("Anexo: código", 1)
-    D.texto_autor(textos / "10_anexo_codigo.txt", v)
-    D.titulo("Trabajos futuros", 1)
-    D.texto_autor(textos / "11_trabajos_futuros.txt", v)
-    D.titulo("Bibliografía", 1)
-    D.texto_autor(textos / "12_bibliografia.txt", v)
-    D.guardar(salida)
-    return salida
+
+def _exportar_anexo(carpeta, gen, figs_dir, sufijo, modulos, figuras, fuente) -> Path:
+    for modulo, codigo, _ in MODULOS:
+        if codigo not in modulos or not (carpeta / modulo).exists():
+            continue
+        partes = []
+        for archivo, hoja, titulo, nota, filas, cols in TABLAS.get(codigo, []):
+            df = _tabla_df(carpeta, modulo, archivo, hoja, filas, cols)
+            if df is not None and len(df):
+                partes.append(tabla_tex(df, f"{titulo} (sede Manizales)", nota, f"tab:{codigo}{sufijo}_{hoja}", fuente))
+        for nombre_png in figuras.get(codigo, []):
+            f = carpeta / modulo / nombre_png
+            if f.exists():
+                nombre = f"{codigo}{sufijo}_{f.name}"
+                shutil.copy(f, figs_dir / nombre)
+                titulo, nota = FIGURAS.get(f"{modulo}/{f.name}", (f.stem, ""))
+                partes.append(figura_tex(nombre, f"{titulo} (sede Manizales)", nota,
+                                         f"fig:{codigo}{sufijo}_{f.name.split('_')[0]}", fuente))
+        (gen / f"{codigo}{sufijo}.tex").write_text("\n".join(partes), encoding="utf-8")
+    return gen.parent
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Genera el documento del Trabajo Final en Word")
+    ap = argparse.ArgumentParser(description="Exporta los resultados al documento LaTeX")
     ap.add_argument("--resultados", default=None, help="carpeta de resultados (por defecto, la más reciente)")
-    ap.add_argument("--salida", default=None, help="ruta del .docx")
     args = ap.parse_args(argv)
-    carpeta = Path(args.resultados) if args.resultados else _carpeta_reciente(RAIZ / "outputs")
-    salida = Path(args.salida) if args.salida else carpeta / "Trabajo_Final.docx"
-    print("Documento:", generar(carpeta, salida))
+    salidas = RAIZ / "outputs"
+    carpeta = Path(args.resultados) if args.resultados else _carpeta_reciente(salidas)
+    print("Exportado a:", exportar(carpeta))
+    # Anexo de Manizales: la carpeta más reciente de esa sede, si existe
+    mzl = sorted(salidas.glob("*_MANIZALES"))
+    if mzl:
+        exportar(mzl[-1], sufijo="MZL", modulos=["M3", "M6"],
+                 figuras={"M3": ["1_liquidacion_total.png"], "M6": ["1_serie.png", "5_pronostico.png"]})
+        print("Anexo de Manizales:", mzl[-1].name)
 
 
 if __name__ == "__main__":

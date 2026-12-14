@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import matplotlib
+
+matplotlib.use("Agg")  # las pruebas no abren ventanas de figuras
+
 import shutil
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from extension_unal.config import cargar_config
-from extension_unal.integracion import cargar_e_integrar
-from extension_unal import lectura, m0_calidad, m3_supervivencia, m6_series
-from extension_unal.sedes import sede_canonica
+from extension_unal.base import cargar_config
+from extension_unal.m0_datos import cargar_e_integrar
+from extension_unal import base as lectura
+from extension_unal import m0_datos as m0_calidad
+from extension_unal import m3_supervivencia, m6_series
+from extension_unal.base import sede_canonica
 
 RAIZ = Path(__file__).resolve().parents[1]
 DATOS = RAIZ / "data" / "raw"
@@ -132,7 +138,7 @@ def test_m3_corre(nacional, tmp_path):
 
 def test_etapa_ciclo_vida():
     import pandas as pd
-    from extension_unal.lectura import etapa_ciclo_vida
+    from extension_unal.base import etapa_ciclo_vida
     fase = pd.Series([1, 1, 1, 2, 2, 2, 3, 3], dtype="Int64")
     sub = pd.Series(["En curso", "Estudio de mercado finalizado", "Propuesta desistida por el usuario",
                      "En curso", "Derogado", "Para liquidar", "En curso", "Liquidado"])
@@ -141,15 +147,13 @@ def test_etapa_ciclo_vida():
         "Establecido", "No vigente", "No vigente", "Establecido", "Establecido"]
 
 
-def test_cuadernos_compilan():
-    """Los cuadernos por celdas deben ser Python válido (se ejecutan completos en VS Code)."""
-    import py_compile
-    from pathlib import Path
-    cuadernos = sorted((Path(__file__).parents[1] / "notebooks").glob("*.py"))
-    assert len(cuadernos) >= 4
-    for c in cuadernos:
-        py_compile.compile(str(c), doraise=True)
-
+def test_cuaderno_compila():
+    """analisis.py (el cuaderno por celdas) debe ser Python válido y tener todas las secciones."""
+    import ast
+    texto = (Path(__file__).parents[1] / "analisis.py").read_text(encoding="utf-8")
+    ast.parse(texto)
+    for codigo in ("M0", "M1", "M2", "M3", "M4", "M5", "M6"):
+        assert f"# %% {codigo} · Guardar resultados" in texto
 
 def test_m4_corre(nacional, tmp_path):
     from extension_unal import m4_indicadores as m4
@@ -179,11 +183,29 @@ def test_m1_corre(nacional, tmp_path):
     # Análisis de correspondencias: la inercia total es chi2 / n
     t, prueba, _, ca = m1.paso_especializacion(m1.paso_bases(nacional)[1])
     assert abs(ca["inercia"].sum() - prueba["chi2"] / t.values.sum()) < 1e-6
+    # ANOVA: el F de la tabla es el de scipy y el eta cuadrado está entre 0 y 1
+    anova, comp = r.tablas["anova_valor"]
+    assert 0 <= anova.attrs["eta2"] <= 1 and len(comp) == anova.attrs["k"] * (anova.attrs["k"] - 1) // 2
+    g = r.tablas["grupos_facultades"]
+    assert set(g["unidad"]) == set(t.index) and g["grupo"].nunique() == g.attrs["k"]
+
+
+def test_games_howell_igual_a_welch_con_dos_grupos():
+    """Con dos grupos, Games-Howell coincide con la prueba t de Welch (q = t * raíz de 2)."""
+    import numpy as np
+    import pandas as pd
+    from scipy import stats
+    from extension_unal.m1_capacidades import games_howell
+    rng = np.random.default_rng(1)
+    a, b = rng.normal(0, 1, 40), rng.normal(0.6, 2, 25)
+    y = pd.Series(np.r_[a, b]); g = pd.Series(["a"] * 40 + ["b"] * 25)
+    gh = games_howell(y, g)
+    assert abs(gh["p_ajustado"].iloc[0] - stats.ttest_ind(a, b, equal_var=False).pvalue) < 1e-3
 
 
 def test_nit_sin_digito_verificacion():
     import pandas as pd
-    from extension_unal.lectura import digito_verificacion, normalizar_nit
+    from extension_unal.base import digito_verificacion, normalizar_nit
     assert digito_verificacion("830027904") == 1          # DIMAR: 830027904-1
     s = pd.Series(["8300279041", "830027904", "8300279049", "1234567890"])
     assert normalizar_nit(s).tolist() == ["830027904", "830027904", "8300279049", "1234567890"]
@@ -192,7 +214,9 @@ def test_nit_sin_digito_verificacion():
 def test_m2_corre(nacional, tmp_path):
     from extension_unal import m2_redes as m2
     r = m2.ejecutar(nacional, tmp_path)
-    assert len(r.figuras) == 4
+    assert len(r.figuras) == 5   # incluye el dendrograma de facultades
+    g = r.tablas["grupos_por_clientes"]
+    assert g["grupo"].nunique() == g.attrs["k"] and -1 <= g.attrs["silueta"] <= 1
     frag = r.tablas["fragilidad"]
     # Sin retiros se conserva todo; el retiro dirigido nunca conserva más que el azar en promedio
     assert frag.loc[0, "valor_conservado_%_dirigido"] == 100
@@ -204,7 +228,7 @@ def test_m2_corre(nacional, tmp_path):
 
 def test_documento_entidad_en_formatos_raros():
     import pandas as pd
-    from extension_unal.lectura import _partir_entidad
+    from extension_unal.base import _partir_entidad
     t = _partir_entidad(pd.Series([
         "N.I.T. 891.480.035-9 - Universidad Tecnológica de Pereira - UTP",
         "N.I.T. 8600|29924-7 - Universidad Cooperativa de Colombia",
@@ -222,7 +246,7 @@ def test_documento_entidad_en_formatos_raros():
 
 def test_prioridad_nombres_entidad():
     import pandas as pd
-    from extension_unal.lectura import nombres_entidad
+    from extension_unal.base import nombres_entidad
     h = pd.DataFrame({"entidad_documento": ["1", "1", "2", "3", "4"],
                       "entidad_nombre": ["A", None, None, None, None],
                       "codigo_hermes": [10, 11, 20, 30, 40]})
@@ -273,8 +297,8 @@ def test_probabilidades_condicionadas():
 
 def test_semaforo_igual_a_la_matriz():
     import pandas as pd
-    from extension_unal.semaforo import categoria
-    # Pares (meses vencidos, alerta) tomados de la Matriz de Seguimiento PIMRE (corte 2026-11-22)
+    from extension_unal.base import categoria
+    # Pares (meses vencidos, alerta) tomados de la Matriz de Seguimiento a Proyectos de Extensión (instrumento propio) (corte 2026-11-22)
     pares = [(20.8, "4. ALERTA ALTA"), (12.8, "3. ALERTA MEDIA ALTA"), (35.8, "5. ALERTA DE EXTEMPORANEIDAD"),
              (6.8, "2. ALERTA MEDIA"), (5.9, "1. ALERTA BAJA"), (9.7, "2. ALERTA MEDIA"), (14.8, "3. ALERTA MEDIA ALTA"),
              (-3.0, "0. NO VENCIDO"), (6.0, "1. ALERTA BAJA"), (25.0, "4. ALERTA ALTA"), (None, "6. N/A")]
@@ -332,7 +356,7 @@ def test_prorrateo_conserva_el_valor_y_deflacta():
 
 
 def test_leer_ipc():
-    from extension_unal.lectura import leer_ipc
+    from extension_unal.base import leer_ipc
     rutas = sorted(DATOS.glob("*IPC*Indices*.xlsx"))
     if not rutas:
         return
@@ -343,7 +367,7 @@ def test_leer_ipc():
 
 def test_formato_numeros_documento():
     """El documento escribe los números en formato colombiano sin dañar los que ya lo están."""
-    from extension_unal.documento import a_espanol, num
+    from extension_unal.latex import a_espanol, num
     assert num(14466) == "14.466" and num(0.7912, 2) == "0,79" and num(9.5, 1) == "9,5"
     assert a_espanol("14,466 proyectos; kappa 0.79 (0.77 a 0.81)") == "14.466 proyectos; kappa 0,79 (0,77 a 0,81)"
     assert a_espanol("O/E = 1,20; 24.394 millones; desde 2018-01-01") == "O/E = 1,20; 24.394 millones; desde 2018-01-01"

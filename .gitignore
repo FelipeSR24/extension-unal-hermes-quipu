@@ -12,3 +12,24 @@ __pycache__/
 
 # Cuadernos exportados a .ipynb: guardan resultados con datos institucionales
 *.ipynb
+
+# Configuración local del editor
+.vscode/
+
+# Documento: lo generado contiene resultados con datos institucionales; los auxiliares de LaTeX
+documento/generado/
+documento/figuras/
+documento/*.pdf
+documento/*.aux
+documento/*.bbl
+documento/*.bcf
+documento/*.blg
+documento/*.log
+documento/*.lof
+documento/*.lot
+documento/*.out
+documento/*.run.xml
+documento/*.toc
+documento/*.fls
+documento/*.fdb_latexmk
+documento/*.synctex.gz

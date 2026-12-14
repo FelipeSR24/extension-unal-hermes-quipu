@@ -22,14 +22,13 @@ completo = [
     "scikit-learn>=1.4",
     "networkx>=3.2",
     "matplotlib>=3.8",
-    "ipykernel>=6.29",  # ejecutar los cuadernos por celdas en VS Code
-    "python-docx>=1.1",  # documento final en Word (extension_unal.documento)
+    "ipykernel>=6.29",  # ejecutar analisis.py por celdas en VS Code
 ]
 dev = ["pytest>=8"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["extension_unal"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["."]

@@ -18,10 +18,10 @@ matplotlib.use("Agg")  # sin ventanas: las figuras se guardan en archivos
 
 import pandas as pd  # noqa: E402
 
-from . import m0_calidad, m1_capacidades, m2_redes, m3_supervivencia, m4_indicadores, m5_alerta, m6_series
-from .config import cargar_config  # noqa: E402
-from .integracion import cargar_e_integrar
-from .reporte import escribir_excel, escribir_texto
+from . import m0_datos as m0_calidad, m1_capacidades, m2_redes, m3_supervivencia, m4_indicadores, m5_alerta, m6_series
+from .base import cargar_config  # noqa: E402
+from .m0_datos import cargar_e_integrar
+from .base import escribir_excel, escribir_texto
 
 warnings.filterwarnings("ignore")
 

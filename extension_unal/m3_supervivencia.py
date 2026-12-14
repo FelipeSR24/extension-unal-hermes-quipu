@@ -8,7 +8,7 @@ Diseño
 - Evento: proyecto liquidado. Censura: no liquidado al corte (se sabe que lleva al menos t días).
 - Plazo normativo: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (columnas de Hermes): 60 días sin
   contrato (abiertos al público) o 6 meses con entidad contratante; 180 días si falta.
-- Semáforo PIMRE: categoría (escala de liquidación Quipu) en la que termina liquidándose cada
+- Semáforo de liquidación: categoría (escala de liquidación Quipu) en la que termina liquidándose cada
   proyecto, estimada con Kaplan-Meier sobre los días después del plazo.
 
 Métodos
@@ -38,8 +38,8 @@ from lifelines.statistics import multivariate_logrank_test, proportional_hazard_
 from lifelines.utils import median_survival_times  # noqa: E402
 
 from .estadistica import wilson
-from .integracion import DatosIntegrados
-from .semaforo import CORTAS, DIAS_MES, distribucion_km, plazo_dias
+from .m0_datos import DatosIntegrados
+from .base import CORTAS, DIAS_MES, distribucion_km, plazo_dias
 
 INICIO_COHORTE = pd.Timestamp("2018-01-01")
 MIN_GRUPO = 100          # grupos más pequeños se agrupan en "Otras"
@@ -48,7 +48,7 @@ ANIO_REFERENCIA = 2022   # centro de la variable año de fin
 DESCRIPCIONES = {
     "poblacion": "Cómo se construyó la población: incluidos, eventos, censurados y exclusiones.",
     "curvas": "Por grupo: proyectos, liquidados, mediana de días hasta la liquidación (IC 95 %) y proporción liquidada a 6, 12 y 24 meses.",
-    "semaforo": "Categoría del semáforo PIMRE (escala de liquidación Quipu) en la que terminan liquidándose los proyectos (Kaplan-Meier).",
+    "semaforo": "Categoría del semáforo de liquidación (escala de liquidación Quipu) en la que terminan liquidándose los proyectos (Kaplan-Meier).",
     "plazo": "Por grupo: proporción liquidada dentro del plazo normativo entre proyectos cuyo plazo ya venció (IC 95 %).",
     "logrank": "Pruebas log-rank: ¿las curvas de liquidación son iguales entre grupos?",
     "supuestos": ("Prueba de riesgos proporcionales del modelo de Cox (residuos de Schoenfeld), comparación de "
@@ -327,7 +327,7 @@ GRAFICOS_KM = [(None, "Liquidación acumulada (Kaplan-Meier)"), ("modalidad_g", 
 
 def fig_curvas(df: pd.DataFrame, grupo: str | None, titulo: str):
     """Curva de liquidación acumulada (1 - Kaplan-Meier), total o por grupo."""
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     fig, ax = plt.subplots(figsize=(8, 4))
     _curvas(ax, df, grupo, titulo)
     fig.tight_layout()
@@ -336,7 +336,7 @@ def fig_curvas(df: pd.DataFrame, grupo: str | None, titulo: str):
 
 def fig_modelo(tmod: pd.DataFrame, tipo: str):
     """Gráfico de bosque: razón de tiempo (AFT) o de riesgos (Cox) de cada factor, con IC 95 %."""
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     col = "HR" if tipo == "Cox" else "razon_de_tiempo"
     t = tmod.iloc[::-1].reset_index(drop=True)
     fig, ax = plt.subplots(figsize=(9, 0.32 * len(t) + 1.4))
@@ -370,7 +370,7 @@ def fig_cox_snell(residuos: dict, elegido: str):
     """Riesgo acumulado de Nelson-Aalen de los residuos de Cox-Snell de cada distribución AFT.
     Cuanto más cerca de la diagonal, mejor describe la distribución los tiempos observados."""
     from lifelines import NelsonAalenFitter
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     fig, ax = plt.subplots(figsize=(5.6, 4.4))
     tope = 0
     for nombre, (r, e) in residuos.items():
@@ -435,7 +435,7 @@ def paso_plazo(df: pd.DataFrame, corte) -> pd.DataFrame:
 
 
 def paso_semaforo(df: pd.DataFrame) -> pd.DataFrame:
-    """Categoría del semáforo PIMRE en la que terminan liquidándose los proyectos: total, por
+    """Categoría del semáforo de liquidación en la que terminan liquidándose los proyectos: total, por
     modalidad y por unidad (Kaplan-Meier sobre los días después del plazo normativo)."""
     t = pd.concat([distribucion_km(df).assign(variable="Total"),
                    distribucion_km(df, "modalidad_g").assign(variable="Modalidad"),
@@ -561,7 +561,7 @@ Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
   (Ley 1150 de 2007, art. 11: 4 meses de mutuo acuerdo + 2 de liquidación unilateral; Circular
   conjunta 005 de 2026 de la UNAL: 2 meses de liquidación interna sin entidad contratante).
 
-3b. SEMÁFORO PIMRE AL LIQUIDAR (hoja semaforo)
+3b. SEMÁFORO DE LIQUIDACIÓN AL LIQUIDAR (hoja semaforo)
 - Con las mismas categorías de la Matriz de Seguimiento (meses vencidos = días / 30 desde la
   FECHA LIQUIDACION QUIPU), Kaplan-Meier estima en qué categoría termina liquidándose un proyecto:
   {semtxt}

@@ -9,7 +9,10 @@ Fuentes
   acreditar en una licitación: la mejor medida disponible de sus capacidades.
 
 Métodos
-1. Portafolio: proyectos y valor por tipo de servicio (submodalidad agrupada).
+1. Portafolio: proyectos y valor por tipo de servicio (submodalidad agrupada). ANOVA de una vía
+   del log del valor por tipo de servicio (Diseño de Experimentos; Montgomery, 2017), con validación
+   de supuestos (normalidad de residuos, Levene/Brown-Forsythe), ANOVA de Welch si las varianzas
+   difieren, Kruskal-Wallis como contraste no paramétrico y comparaciones de Games-Howell.
 2. Clientes: tipo de entidad y concentración del valor entre entidades: curva de Lorenz,
    coeficiente de Gini (IC por bootstrap), índice de Herfindahl-Hirschman (HHI) y número de
    entidades que suman el 80 % del valor. Recurrencia: entidades que contratan más de una vez.
@@ -18,7 +21,9 @@ Métodos
    independencia de la prueba. Chi-cuadrado de independencia (p-valor por Monte Carlo cuando hay
    frecuencias esperadas bajas), V de Cramér, residuos ajustados de Haberman con umbral de
    Bonferroni (son muchas celdas a la vez) y análisis de correspondencias simple (Greenacre, 2017),
-   que resume la tabla en un mapa de dos dimensiones.
+   que resume la tabla en un mapa de dos dimensiones. Grupos de facultades por k-medias sobre
+   sus perfiles con la métrica chi-cuadrado y número de grupos por silueta (Aprendizaje Automático;
+   James et al., 2021; Rousseeuw, 1987).
 4. Directores: concentración de proyectos y valor, y diversidad (modalidades y tipos de entidad).
 """
 
@@ -27,12 +32,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import itertools
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 from .estadistica import chi_cuadrado
-from .integracion import DatosIntegrados
+from .m0_datos import DatosIntegrados
 from .m4_indicadores import codificar_directores
 
 INICIO = pd.Timestamp("2018-01-01")
@@ -150,6 +158,85 @@ def paso_bases(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
     return h, r
 
 
+
+# ----------------------------------------------------------------------------
+# ANOVA del valor por tipo de servicio (Diseño de Experimentos)
+# ----------------------------------------------------------------------------
+
+MIN_GRUPO_ANOVA = 30     # tipos de servicio con menos proyectos se excluyen del ANOVA (regla del analista)
+
+
+def games_howell(y: pd.Series, g: pd.Series) -> pd.DataFrame:
+    """Comparaciones múltiples de Games y Howell (1976): como Tukey, pero sin suponer varianzas
+    iguales (error estándar y grados de libertad de Welch para cada par). p-valor con la
+    distribución del rango estudentizado."""
+    from scipy.stats import studentized_range
+    grupos = {k: v.to_numpy(float) for k, v in y.groupby(g)}
+    k = len(grupos)
+    filas = []
+    for a, b in itertools.combinations(grupos, 2):
+        xa, xb = grupos[a], grupos[b]
+        va, vb, na, nb = xa.var(ddof=1), xb.var(ddof=1), len(xa), len(xb)
+        se = np.sqrt((va / na + vb / nb) / 2)
+        gl = (va / na + vb / nb) ** 2 / ((va / na) ** 2 / (na - 1) + (vb / nb) ** 2 / (nb - 1))
+        dif = xa.mean() - xb.mean()
+        p = float(studentized_range.sf(abs(dif) / se, k, gl))
+        filas.append({"grupo_1": a, "grupo_2": b, "diferencia_log": round(dif, 3),
+                      "razon_de_medianas_geom": round(float(np.exp(dif)), 2), "p_ajustado": p,
+                      "significativo_5pct": "Sí" if p < 0.05 else "No"})
+    return pd.DataFrame(filas).sort_values("p_ajustado")
+
+
+def paso_anova_valor(h: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """¿Difiere el valor de los proyectos entre tipos de servicio? ANOVA de una vía sobre el logaritmo
+    del valor en SMMLV (el valor es muy asimétrico; en logaritmos la diferencia de medias es una razón
+    de medias geométricas). Supuestos: normalidad de los residuos (D'Agostino y Pearson, 1973, porque con
+    miles de datos Shapiro-Wilk no aplica) y varianzas iguales (Levene centrado en la mediana, de
+    Brown y Forsythe). Si las varianzas difieren se usa el ANOVA de Welch y las comparaciones de
+    Games-Howell; Kruskal-Wallis confirma sin suponer normalidad (Montgomery, 2017, caps. 3 y 4)."""
+    x = h.dropna(subset=["valor_smmlv"]).copy()
+    x = x[x["valor_smmlv"] > 0]
+    n = x["servicio"].value_counts()
+    x = x[x["servicio"].isin(n[n >= MIN_GRUPO_ANOVA].index)]
+    x["log_valor"] = np.log(x["valor_smmlv"])
+    grupos = [v.to_numpy(float) for _, v in x.groupby("servicio")["log_valor"]]
+    k, N = len(grupos), len(x)
+    F, pF = stats.f_oneway(*grupos)
+    medias = x.groupby("servicio")["log_valor"].transform("mean")
+    resid = x["log_valor"] - medias
+    ss_t = ((x["log_valor"] - x["log_valor"].mean()) ** 2).sum()
+    eta2 = 1 - (resid ** 2).sum() / ss_t
+    norm = stats.normaltest(resid)
+    lev = stats.levene(*grupos, center="median")
+    # ANOVA de Welch (1951)
+    nk = np.array([len(gk) for gk in grupos]); mk = np.array([gk.mean() for gk in grupos])
+    wk = nk / np.array([gk.var(ddof=1) for gk in grupos]); mw = (wk * mk).sum() / wk.sum()
+    tmp = ((1 - wk / wk.sum()) ** 2 / (nk - 1)).sum()
+    Fw = ((wk * (mk - mw) ** 2).sum() / (k - 1)) / (1 + 2 * (k - 2) / (k ** 2 - 1) * tmp)
+    glw = (k ** 2 - 1) / (3 * tmp)
+    pw = float(stats.f.sf(Fw, k - 1, glw))
+    kw = stats.kruskal(*grupos)
+    pruebas = pd.DataFrame([
+        {"prueba": f"ANOVA de una vía (F, gl = {k - 1} y {N - k})", "estadistico": F, "p_valor": pF,
+         "lectura": f"eta cuadrado = {eta2:.3f}: el tipo de servicio explica el {eta2 * 100:.0f} % de la variación del log del valor"},
+        {"prueba": "Normalidad de los residuos (D'Agostino-Pearson)", "estadistico": norm.statistic, "p_valor": norm.pvalue,
+         "lectura": "se rechaza la normalidad" if norm.pvalue < 0.05 else "no se rechaza la normalidad"},
+        {"prueba": "Varianzas iguales (Levene centrado en la mediana)", "estadistico": lev.statistic, "p_valor": lev.pvalue,
+         "lectura": "las varianzas difieren: se usa Welch y Games-Howell" if lev.pvalue < 0.05 else "no se rechazan varianzas iguales"},
+        {"prueba": f"ANOVA de Welch (gl = {k - 1} y {glw:.0f})", "estadistico": Fw, "p_valor": pw,
+         "lectura": "medias distintas sin suponer varianzas iguales" if pw < 0.05 else "sin diferencias"},
+        {"prueba": "Kruskal-Wallis (sin suponer normalidad)", "estadistico": kw.statistic, "p_valor": kw.pvalue,
+         "lectura": "distribuciones distintas" if kw.pvalue < 0.05 else "sin diferencias"},
+    ])
+    pruebas.attrs.update(eta2=eta2, homocedastico=lev.pvalue >= 0.05, n=N, k=k)
+    if lev.pvalue >= 0.05:
+        from statsmodels.stats.multicomp import pairwise_tukeyhsd
+        tk = pairwise_tukeyhsd(x["log_valor"], x["servicio"])
+        comp = pd.DataFrame(tk.summary().data[1:], columns=tk.summary().data[0])
+    else:
+        comp = games_howell(x["log_valor"], x["servicio"])
+    return pruebas, comp
+
 # ----------------------------------------------------------------------------
 # Paso 2. Portafolio y clientes
 # ----------------------------------------------------------------------------
@@ -195,10 +282,10 @@ def concentracion(valores: pd.Series, nombre: str, b: int = 1000) -> dict:
     return {"conjunto": nombre, "cantidad": len(x), "gini": round(gini(x), 3),
             "gini_IC95": f"{np.percentile(boot, 2.5):.3f} a {np.percentile(boot, 97.5):.3f}",
             "HHI": round(hhi, 0),
-            # Umbrales de las Merger Guidelines 2023 (DOJ y FTC, sec. 2.1): < 1.000 no concentrado,
-            # 1.000 a 1.800 moderado, > 1.800 alto. Es una convención de mercados que aquí se usa como
-            # referencia para la dependencia de clientes, no como prueba estadística.
-            "lectura_HHI": "no concentrado" if hhi < 1000 else ("moderado" if hhi <= 1800 else "alto"),
+            # Merger Guidelines 2023 (DOJ y FTC, guía 1): HHI > 1.800 es "altamente concentrado". Solo
+            # se usa ese umbral (el único verificado en el texto final). Es una convención de mercados que
+            # aquí sirve de referencia de escala para la dependencia de clientes, no de prueba estadística.
+            "lectura_HHI": "altamente concentrado" if hhi > 1800 else "por debajo del umbral de concentración alta",
             "participacion_top10_%": round(cuota[:10].sum() * 100, 1),
             "cuantos_suman_80%": n80, "%_que_suman_80%": round(n80 / len(x) * 100, 1)}
 
@@ -324,6 +411,40 @@ def paso_especializacion(r: pd.DataFrame, minimo: int = MIN_FILA_CA):
     return t, prueba, tab, ca
 
 
+def grupos_facultades(t: pd.DataFrame, k_max: int = 6, semilla: int = 2026) -> pd.DataFrame:
+    """Agrupa las facultades por su perfil de contratos (proporción en cada segmento UNSPSC) con
+    k-medias (Aprendizaje Automático; James et al., 2021, sec. 12.4). Los perfiles se escalan con la
+    métrica chi-cuadrado (cada segmento dividido por la raíz de su peso), la misma geometría del
+    análisis de correspondencias, para que los segmentos grandes no dominen. El número de grupos se
+    elige por el coeficiente de silueta promedio (Rousseeuw, 1987), entre 2 y k_max."""
+    from sklearn.cluster import KMeans
+    from sklearn.metrics import silhouette_score
+    perfiles = t.div(t.sum(axis=1), axis=0)
+    masa = t.sum(axis=0) / t.values.sum()
+    X = (perfiles / np.sqrt(masa)).to_numpy()
+    mejor = None
+    for k in range(2, min(k_max, len(t) - 1) + 1):
+        km = KMeans(n_clusters=k, n_init=20, random_state=semilla).fit(X)
+        sil = silhouette_score(X, km.labels_)
+        if mejor is None or sil > mejor[1]:
+            mejor = (k, sil, km.labels_)
+    if mejor is None:
+        return None
+    k, sil, etiquetas = mejor
+    out = pd.DataFrame({"unidad": t.index, "grupo": etiquetas + 1})
+    # Rasgo de cada grupo: los segmentos con mayor perfil medio frente al promedio general
+    rasgos = {}
+    for g_, filas in out.groupby("grupo"):
+        conjunto = t.loc[filas["unidad"]].sum()
+        indice = (conjunto / conjunto.sum()) / masa
+        rasgos[g_] = ", ".join(s for s in indice.drop("Otros segmentos", errors="ignore").nlargest(2).index)
+    out["segmentos_caracteristicos_del_grupo"] = out["grupo"].map(rasgos)
+    out["contratos"] = out["unidad"].map(t.sum(axis=1)).astype(int)
+    out = out.sort_values(["grupo", "contratos"], ascending=[True, False]).reset_index(drop=True)
+    out.attrs.update(k=k, silueta=sil)
+    return out
+
+
 def tabla_correspondencias(ca: dict) -> pd.DataFrame:
     k = len(ca["inercia"])
     inercia = pd.DataFrame({"elemento": [f"Dimensión {i + 1}" for i in range(k)], "tipo": "inercia",
@@ -342,7 +463,7 @@ def tabla_correspondencias(ca: dict) -> pd.DataFrame:
 # ----------------------------------------------------------------------------
 
 def _estilo():
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
 
 
 def fig_portafolio(port: pd.DataFrame):
@@ -448,6 +569,8 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     top_dir, info_dir = paso_directores(h)
     minimo = MIN_FILA_CA_SEDE if d.sede else MIN_FILA_CA
     t, prueba, espec, ca = paso_especializacion(r, minimo) if len(r) else (None, None, None, None)
+    anova, comp = paso_anova_valor(h)
+    grupos = grupos_facultades(t) if ca is not None and len(t) >= 5 else None
 
     carpeta.mkdir(parents=True, exist_ok=True)
     figuras = []
@@ -457,7 +580,8 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
         fig = fig_correspondencias(ca)
         figuras.append(carpeta / "3_correspondencias.png"); fig.savefig(figuras[-1]); plt.close(fig)
 
-    tablas = {"portafolio": port, "clientes": cli, "concentracion": conc, "entidades_principales": top_ent}
+    tablas = {"portafolio": port, "anova_valor": (anova, comp), "clientes": cli, "concentracion": conc,
+              "entidades_principales": top_ent}
     if ca is not None:
         prueba_t = pd.DataFrame([{"prueba": "Chi-cuadrado de independencia facultad x segmento UNSPSC",
                                   "contratos": int(t.values.sum()),
@@ -469,9 +593,66 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
                                   "facultades": t.shape[0], "segmentos": t.shape[1]}])
         tablas["especializacion"] = (prueba_t, espec)
         tablas["correspondencias"] = tabla_correspondencias(ca)
+        if grupos is not None:
+            tablas["grupos_facultades"] = grupos
     tablas["directores_principales"] = top_dir
     lectura = _lectura(d, h, r, port, cli, conc, top_ent, info_ent, info_dir, t, prueba, espec, ca, minimo)
+    lectura = _insertar_antes(lectura, "4. CLIENTES", _lectura_anova(anova, comp))
+    if grupos is not None:
+        lectura = _insertar_antes(lectura, "7. CÓMO USARLO", _lectura_grupos(grupos))
     return Resultado(tablas, figuras, lectura)
+
+
+def _insertar_antes(texto: str, marca: str, nuevo: str) -> str:
+    i = texto.find(marca)
+    return texto[:i] + nuevo + "\n" + texto[i:] if i >= 0 else texto + "\n" + nuevo
+
+
+def _p(p: float) -> str:
+    return "< 0.0001" if p < 1e-4 else f"= {p:.4f}"
+
+
+def _lectura_anova(anova: pd.DataFrame, comp: pd.DataFrame) -> str:
+    a = anova.set_index("prueba")
+    eta2 = anova.attrs["eta2"]
+    homo = anova.attrs["homocedastico"]
+    sig = comp[comp.iloc[:, -1].astype(str).isin(["Sí", "True"])] if len(comp) else comp
+    metodo = "Tukey" if homo else "Games-Howell"
+    filas = "\n".join(f"  - {r}" for r in anova.apply(lambda f: f"{f['prueba']}: estadístico = {f['estadistico']:.2f}, "
+                                                        f"p {_p(f['p_valor'])} ({f['lectura']}).", axis=1))
+    return f"""3b. ¿DIFIERE EL VALOR ENTRE TIPOS DE SERVICIO? (hoja anova_valor)
+- Pregunta: ¿el valor típico de un proyecto (log del valor en SMMLV) cambia con el tipo de servicio?
+  Método del curso de Diseño de Experimentos: ANOVA de una vía con validación de supuestos y
+  comparaciones múltiples. Se usa el logaritmo porque el valor es muy asimétrico; así la diferencia de
+  medias se lee como una razón de medianas geométricas. {anova.attrs['n']} proyectos en {anova.attrs['k']} tipos con al
+  menos {MIN_GRUPO_ANOVA} proyectos.
+{filas}
+- Decisión: {'se cumplen los supuestos y vale el ANOVA clásico' if homo else 'las varianzas difieren entre tipos, así que se usa el ANOVA de Welch y Kruskal-Wallis lo confirma'};
+  con miles de proyectos, el rechazo de la normalidad de los residuos afecta poco a la prueba F
+  (teorema central del límite), pero por eso se reporta también Kruskal-Wallis.
+- Comparaciones múltiples ({metodo}): {len(sig)} de {len(comp)} pares de tipos difieren al 5 %.
+- Lectura: el tipo de servicio explica el {eta2 * 100:.0f} % de la variación del valor (eta cuadrado); el resto
+  depende de cada proyecto.
+"""
+
+
+def _lectura_grupos(g: pd.DataFrame) -> str:
+    solos = g.groupby("grupo")["unidad"].agg(list)
+    solos = [v[0] for v in solos if len(v) == 1]
+    nota = (f"- Un grupo de una sola unidad ({'; '.join(solos)}) señala un perfil atípico: la separación que\n"
+            "  mide la silueta es sobre todo la de esa unidad frente a las demás; entre el resto no hay una\n"
+            "  estructura de grupos clara.\n") if solos else ""
+    lineas = "\n".join(f"  - Grupo {k}: {', '.join(v['unidad'].head(6))}{' y otras' if len(v) > 6 else ''}. "
+                        f"Segmentos característicos: {v['segmentos_caracteristicos_del_grupo'].iloc[0]}."
+                        for k, v in g.groupby("grupo"))
+    return f"""6b. GRUPOS DE FACULTADES POR SU PERFIL DE CONTRATOS (hoja grupos_facultades)
+- Método del curso de Aprendizaje Automático: k-medias sobre el perfil de cada facultad (proporción de
+  sus contratos en cada segmento UNSPSC), con la métrica chi-cuadrado del análisis de correspondencias.
+  El número de grupos se eligió por el coeficiente de silueta: k = {g.attrs['k']} (silueta = {g.attrs['silueta']:.2f}; más de 0,5 indica grupos bien separados,
+  de 0,25 a 0,5 una estructura débil y menos de 0,25 ninguna estructura clara; Kaufman y Rousseeuw, 1990).
+{lineas}
+{nota}- Uso: facultades del mismo grupo venden servicios parecidos y pueden presentarse juntas a una licitación.
+"""
 
 
 def _lectura(d, h, r, port, cli, conc, top_ent, info_ent, info_dir, t, prueba, espec, ca, minimo=MIN_FILA_CA) -> str:
@@ -510,10 +691,11 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
 5. CONCENTRACIÓN (figura 2, hoja concentracion)
 - Gini mide la desigualdad (0 = todos aportan igual; 1 = uno solo aporta todo). Su IC se obtuvo
   por bootstrap de percentiles (1.000 remuestreos; Efron y Tibshirani, 1993). HHI va de 0 a 10.000;
-  menos de 1.000 es no concentrado y más de 1.800, alto (umbrales de las Merger Guidelines 2023).
+  más de 1.800 es un mercado altamente concentrado (Merger Guidelines de 2023, guía 1). Las guías se
+  usan como referencia de escala: no fueron hechas para este contexto.
 - Entidades: Gini = {ce['gini']:.2f} ({ce['gini_IC95']}); HHI = {ce['HHI']:.0f} ({ce['lectura_HHI']}).
   {ce['cuantos_suman_80%']} entidades ({ce['%_que_suman_80%']:.0f} %) suman el 80 % del valor; las 10 mayores, el {ce['participacion_top10_%']:.0f} %.
-  {'Lectura: hay muchas entidades pero pocas concentran el valor; ninguna domina el mercado.' if ce['HHI'] < 1500 else 'Lectura: el valor depende de muy pocas entidades: riesgo de dependencia de clientes.'}
+  {'Lectura: hay muchas entidades pero pocas concentran el valor; ninguna domina el mercado.' if ce['HHI'] <= 1800 else 'Lectura: el valor depende de muy pocas entidades: riesgo de dependencia de clientes.'}
 - Directores: Gini = {cd['gini']:.2f} ({cd['gini_IC95']}). {cd['cuantos_suman_80%']} directores ({cd['%_que_suman_80%']:.0f} %) dirigen el 80 % del valor.
   {info_dir['%_con_un_proyecto']:.0f} % de los {info_dir['directores']} directores tiene un solo proyecto; {info_dir['%_con_2_o_mas_servicios']:.0f} % ha dirigido
   dos o más tipos de servicio. La capacidad está concentrada en un grupo pequeño de directores.

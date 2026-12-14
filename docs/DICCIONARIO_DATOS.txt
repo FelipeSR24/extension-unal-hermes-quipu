@@ -388,7 +388,7 @@ Es el insumo que usa el notebook de Manizales en procesar_alertas().
 
 7. VARIABLES DE ANÁLISIS (DERIVADAS)
 ----------------------------------------------------------------------
-Las mismas que la hoja diccionario_variables de M0 (fuente única: src/extension_unal/descriptivo.py).
+Las mismas que la hoja diccionario_variables de M0 (fuente única: extension_unal/m0_datos.py).
 Para cada variable: columnas de origen, cálculo, tipo y escala, unidad, categorías y módulos.
 
   dias
@@ -446,7 +446,7 @@ Para cada variable: columnas de origen, cálculo, tipo y escala, unidad, categor
 
   categoria semáforo
       Origen: dias; plazo_dias
-      Cálculo: Meses vencidos = (dias - plazo_dias) / 30, clasificados como la Matriz PIMRE.
+      Cálculo: Meses vencidos = (dias - plazo_dias) / 30, clasificados como la Matriz de Seguimiento.
       Tipo: Cualitativa ordinal
       Unidad: meses de 30 días
       Valores: 0 no vencido (<= 0); 1 baja (<= 6); 2 media (<= 10); 3 media alta (<= 15); 4

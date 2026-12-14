@@ -21,6 +21,8 @@ En una terminal de VS Code, ubicada en esta carpeta:
     pip install -e ".[completo,dev]"
 
 Después, en VS Code: Ctrl+Shift+P > "Python: Select Interpreter" > elegir el de .venv.
+Si ya lo tenía instalado con la estructura anterior (carpeta src/), repita pip install -e ".[completo,dev]"
+después de actualizar: el paquete ahora está en la raíz (extension_unal/).
 
 
 2. DATOS
@@ -49,8 +51,6 @@ Desde la terminal:
     python -m extension_unal                    (toda la universidad)
     python -m extension_unal --sede MANIZALES   (una sede)
 
-O desde VS Code: pestaña "Run and Debug" > "Análisis nacional" o "Análisis por sede".
-
 Sedes válidas: AMAZONIA, BOGOTA, CARIBE, LA_PAZ, MANIZALES, MEDELLIN, ORINOQUIA, PALMIRA, TUMACO.
 
 Para correr un solo módulo: python -m extension_unal --modulos m6
@@ -60,20 +60,23 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
   M0_calidad/
       M0_lectura.txt          explicación de los resultados en lenguaje sencillo (empezar aquí)
       M0_calidad.xlsx         indicadores clave, cobertura, estados cruzados, concordancia,
-                              discrepancias, semáforo PIMRE, problemas de registro, muestra de
+                              discrepancias, semáforo de liquidación, problemas de registro, muestra de
                               auditoría, diccionario de variables de análisis y descriptivo
                               (resumen numérico, frecuencias, faltantes, correlaciones)
       1_valor_y_duracion.png, 2_tiempo_hasta_liquidar.png   figuras del análisis descriptivo
   M1_capacidades/
       M1_lectura.txt          qué se vende, a quién, por cuánto y quién lo hace (empezar aquí)
-      M1_capacidades.xlsx     portafolio, clientes, concentración, entidades principales,
-                              especialización, correspondencias, directores principales
+      M1_capacidades.xlsx     portafolio, ANOVA del valor por tipo de servicio (con supuestos y
+                              Games-Howell), clientes, concentración, entidades principales,
+                              especialización, correspondencias, grupos de facultades (k-medias),
+                              directores principales
       1_portafolio.png, 2_lorenz.png, 3_correspondencias.png
   M2_redes/
       M2_lectura.txt          quién trabaja con quién, comunidades y fragilidad (empezar aquí)
       M2_redes.xlsx           estructura, directores y entidades centrales, comunidades,
-                              unidades que comparten clientes, fragilidad
-      1_red_director_entidad.png ... 4_fragilidad.png
+                              unidades que comparten clientes, grupos por clientes (jerárquico),
+                              fragilidad
+      1_red_director_entidad.png ... 4_fragilidad.png, 5_dendrograma_facultades.png
   M3_supervivencia/
       M3_lectura.txt          explicación del análisis de tiempo hasta la liquidación (empezar aquí)
       M3_supervivencia.xlsx   población, curvas, plazo, log-rank, supuestos y modelo
@@ -112,52 +115,46 @@ Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
 
 Pruebas: pytest (usan los archivos de data/raw).
 
-3.0 DOCUMENTO FINAL EN WORD
----------------------------
-Después de ejecutar el análisis:
-    pip install python-docx                       (una vez; ya está en requirements.txt)
-    python -m extension_unal.documento            (usa la carpeta de resultados más reciente)
-Escribe outputs/<corte>_NACIONAL/Trabajo_Final.docx con las 12 pautas del Trabajo Final:
-- Las secciones que redacta el autor están en documento/textos/*.txt (portada, resumen,
-  introducción, justificación, objetivos, metodología, referente teórico, datos, conclusiones,
-  anexo, trabajos futuros y bibliografía). Las cifras se escriben como {{clave}} y se llenan con el
-  último análisis, así el texto nunca queda desactualizado. Las líneas que empiezan por %% son
-  notas para el autor y no salen en el documento.
-- La aplicación se arma sola: datos, diccionario, análisis descriptivo y, por módulo, la lectura,
-  las tablas editadas (formato colombiano) y las figuras, numeradas con título y nota (APA 7).
-- Al abrirlo en Word: clic derecho sobre la tabla de contenido > Actualizar campo.
-- Las referencias marcadas [verificar] en 12_bibliografia.txt se revisan antes de entregar.
+3.0 DOCUMENTO FINAL EN LATEX
+----------------------------
+El documento está en documento/main.tex (clase article, APA 7 con biblatex y Biber) y su
+bibliografía verificada en documento/referencias.bib. Las cifras, tablas y figuras no se
+copian a mano: salen del último análisis.
+
+    python -m extension_unal                     (análisis nacional)
+    python -m extension_unal --sede MANIZALES    (para el anexo de Manizales)
+    python -m extension_unal.latex               (escribe documento/generado/ y documento/figuras/)
+
+Luego, compilar:
+- Localmente: cd documento ; latexmk -pdf main.tex   (requiere TeX Live o MiKTeX con biber)
+- En Overleaf: subir main.tex, referencias.bib y las carpetas generado/ y figuras/; en
+  Menu > Settings dejar el compilador pdfLaTeX (Biber se usa solo).
+En el texto, \cifra{clave} escribe una cifra del análisis (p. ej. \cifra{m3_mediana}); si falta,
+aparece [clave] en negrita. generado/ y figuras/ contienen datos institucionales: no se suben a
+GitHub (están en .gitignore).
 
 
 3.1 EJECUTAR POR CELDAS (como los chunks de RStudio o las celdas de Colab)
 --------------------------------------------------------------------------
-La carpeta notebooks/ tiene un cuaderno por módulo. Son archivos .py divididos en celdas con
-la marca "# %%". Cada celda hace un paso del análisis y muestra sus tablas y figuras.
-
-    00_integracion.py      lectura de archivos, etapa del ciclo de vida e integración
-    M0_calidad.py          cobertura, concordancia, discrepancias, problemas y muestra de auditoría
-    M1_capacidades.py      portafolio, clientes, Gini y HHI, chi-cuadrado y correspondencias
-    M2_redes.py            red bipartita, centralidad, Louvain con modelo nulo, Jaccard, fragilidad
-    M3_supervivencia.py    población, Kaplan-Meier, plazo, log-rank, Cox / AFT
-    M4_indicadores.py      indicadores, ajuste logístico, observado/esperado y embudos por nivel
-    M5_alerta.py           variables al inicio, selección temporal, AFT y Cox, semáforo pronosticado
-    M6_series.py           serie, Box-Cox y STL, identificación Box-Jenkins, validación, pronóstico
+analisis.py es un solo cuaderno, dividido en celdas con la marca "# %%", que sigue el orden del
+documento: datos y M0, M1, M2, M3, M4, M5, M6 y la exportación al documento. Cada celda hace un
+paso y explica para qué sirve. Los nombres de las celdas son "Mx · Paso n. ..." y cada módulo
+termina con "Mx · Guardar resultados".
 
 Requisitos (una vez): extensión "Jupyter" de Microsoft en VS Code (la sugiere al abrir el
 proyecto) y ipykernel, que se instala con pip install -e ".[completo]".
 
 Uso:
-  1. Abrir el cuaderno. Encima de cada "# %%" aparecen "Run Cell", "Run Below" y "Debug Cell".
+  1. Abrir analisis.py. Encima de cada "# %%" aparecen "Run Cell", "Run Below" y "Debug Cell".
   2. "Run Cell" (o Shift + Enter) ejecuta ese bloque; el resultado sale en la ventana
      interactiva de la derecha. La primera vez se elige el intérprete .venv.
   3. Ejecutar las celdas en orden, de arriba hacia abajo: cada una usa lo que calculó la anterior.
   4. Para analizar una sede, cambiar SEDE = "" por SEDE = "MANIZALES" en la primera celda.
-  5. La última celda de cada módulo guarda los mismos archivos que python -m extension_unal.
+  5. Las celdas "Guardar resultados" escriben los mismos archivos que python -m extension_unal.
 
-Los cuadernos llaman a las mismas funciones que la ejecución completa (paso_curvas, paso_modelo,
-paso_identificacion, etc.), así que los resultados son idénticos. Los resultados no quedan
-guardados dentro del .py; por eso se pueden subir a GitHub sin datos. Si se exporta un cuaderno
-a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
+Las celdas llaman a las mismas funciones que la ejecución completa, así que los resultados son
+idénticos. El .py no guarda resultados; si se exporta a .ipynb, ese archivo sí los guarda y no se
+sube (está en .gitignore).
 
 
 4. REGLAS DE INTEGRACIÓN
@@ -191,7 +188,8 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
 - Entidades contratantes: se identifican por NIT. Si el NIT trae el dígito de verificación
   (10 dígitos que empiezan por 8 o 9 y el último es el dígito correcto según la DIAN), se quita,
   para que la misma entidad no aparezca dos veces.
-- Plazo normativo y semáforo PIMRE (módulo semaforo.py, igual que la Matriz de Seguimiento):
+- Plazo normativo y semáforo de liquidación (base.py; mismas reglas de la Matriz de Seguimiento a
+  Proyectos de Extensión, instrumento de elaboración propia del autor, no estándar de la Universidad):
     plazo = FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (60 días sin contrato; 6 meses con
             entidad contratante; 180 días si falta). La fecha real de liquidación es FECHA FIN
             PROCESO LIQUIDACION.
@@ -207,30 +205,30 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
 
 5. ESTRUCTURA
 -------------
+    README.txt                este archivo
     config.toml               rutas, patrones de archivos, sede, fecha de corte, semilla
-    src/extension_unal/
-        config.py             lectura de la configuración
-        texto.py, sedes.py    normalización de texto, fechas y sedes
-        lectura.py            lectores de Quipu, Hermes, RUP y Alertas
-        integracion.py        cruce y universo integrado
+    pyproject.toml            paquete e instalación (pip install -e ".[completo,dev]")
+    requirements.txt          versiones probadas de las librerías
+    analisis.py               cuaderno por celdas con todo el análisis (ver 3.1)
+    extension_unal/
+        base.py               texto, fechas, sedes, configuración, lectura de archivos, salida a
+                              Excel y semáforo de liquidación
         estadistica.py        Wilson, kappa, chi-cuadrado (con Monte Carlo), Hosmer-Lemeshow, Neyman,
                               embudo observado/esperado con distribución exacta (Poisson-binomial)
-        semaforo.py           semáforo PIMRE y plazo normativo
-        descriptivo.py        diccionario de variables de análisis y análisis descriptivo
-        m0_calidad.py         módulo M0
+        m0_datos.py           integración, calidad (M0), diccionario de variables y descriptivo
         m1_capacidades.py     módulo M1
         m2_redes.py           módulo M2
         m3_supervivencia.py   módulo M3
         m4_indicadores.py     módulo M4
         m5_alerta.py          módulo M5
         m6_series.py          módulo M6
-        reporte.py            salida a Excel
-        documento.py          documento final en Word (pautas 1 a 12)
-        __main__.py           punto de entrada
-    notebooks/                cuadernos por celdas de cada módulo (ver 3.1)
-    tests/                    pruebas
-    docs/                     diccionario de datos, diagnóstico y revisiones
-    documento/textos/         textos del autor para el documento final (con {{cifras}})
+        latex.py              cifras, tablas y figuras para documento/main.tex
+        __main__.py           punto de entrada (python -m extension_unal)
+    tests/test_pipeline.py    pruebas (pytest)
+    docs/DICCIONARIO_DATOS.txt   diccionario de datos y diagnóstico de las fuentes
+    documento/main.tex        documento final; referencias.bib (bibliografía verificada)
+    documento/generado/, documento/figuras/   se generan con python -m extension_unal.latex
+                              (no se versionan)
     data/raw/                 archivos de entrada (no se versionan)
     outputs/                  resultados (no se versionan)
 
@@ -238,12 +236,13 @@ a .ipynb, ese archivo sí guarda resultados y no se sube (está en .gitignore).
 6. HOJA DE RUTA
 ---------------
     M0 Integración y calidad    Cruce, concordancia, discrepancias, auditoría, descriptivo  Listo
-    M1 Capacidades              Portafolio, clientes, concentración, correspondencias       Listo
-    M2 Redes                    Red director-entidad, Louvain, unidades, fragilidad         Listo
+    M1 Capacidades              Portafolio, ANOVA, concentración, correspondencias, k-medias Listo
+    M2 Redes                    Red director-entidad, Louvain, jerárquico, fragilidad       Listo
     M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
     M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo
-    M5 Alerta temprana          Supervivencia (AFT/Cox) -> semáforo PIMRE; validación temp. Listo
+    M5 Alerta temprana          Supervivencia (AFT/Cox) -> semáforo de liquidación; validación temp. Listo
     M6 Series de tiempo         Valor ejecutado mensual real; Box-Jenkins con intervención  Listo
+    Documento                   LaTeX (documento/main.tex) con cifras del análisis          Listo
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
 
 

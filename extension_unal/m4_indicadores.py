@@ -9,7 +9,7 @@ Diseño
     liquidacion_plazo   PRINCIPAL. Liquidado dentro del plazo normativo (la norma): FECHA
                         LIQUIDACION QUIPU - FECHA FIN EJECUCION de Hermes, 60 días sin contrato o
                         6 meses con entidad contratante; entre proyectos cuyo plazo ya venció.
-    antes_alerta_alta   Liquidado antes de entrar en "4. ALERTA ALTA" del semáforo PIMRE (escala
+    antes_alerta_alta   Liquidado antes de entrar en "4. ALERTA ALTA" del semáforo de liquidación (escala
                         de liquidación Quipu: plazo + 15 meses), entre proyectos que ya cumplieron
                         esa fecha. Así todos tuvieron el mismo tiempo y no hay censura.
 - Ajuste por tipo de proyecto (estandarización indirecta): una regresión logística con
@@ -40,9 +40,9 @@ import pandas as pd
 import statsmodels.api as sm
 
 from .estadistica import embudo, hosmer_lemeshow, limites_embudo, limites_embudo_exactos, wilson
-from .integracion import DatosIntegrados
+from .m0_datos import DatosIntegrados
 from .m3_supervivencia import _diseno, construir_poblacion
-from .semaforo import DIAS_MES, distribucion_km
+from .base import DIAS_MES, distribucion_km
 
 N_MIN = 10               # proyectos mínimos para clasificar a un actor
 # Tipo de proyecto (nada que dependa del actor). El plazo (60 días o 6 meses) entra porque el
@@ -73,7 +73,7 @@ DESCRIPCIONES = {
                       "esperados; diagnóstico (AUC, Hosmer-Lemeshow, VIF) y calibración por deciles."),
     "sedes": "Por sede e indicador: observado (IC de Wilson), esperado, O/E (IC 95 %), tasa ajustada y clase.",
     "facultades": "Lo mismo por facultad.",
-    "semaforo_por_actor": "Por sede y facultad: % de proyectos que se liquida en cada categoría del semáforo PIMRE (Kaplan-Meier).",
+    "semaforo_por_actor": "Por sede y facultad: % de proyectos que se liquida en cada categoría del semáforo de liquidación (Kaplan-Meier).",
     "directores": "Lo mismo por director (código; la llave está en un archivo aparte, confidencial).",
     "entidades": "Lo mismo por entidad contratante (solo proyectos con entidad registrada).",
 }
@@ -248,7 +248,7 @@ def _resumen(infos: list[dict], tablas: list[pd.DataFrame]) -> pd.DataFrame:
 def fig_embudo(t: pd.DataFrame, info: dict, etiquetar: str = "atipicos"):
     """Gráfico de embudo: tasa ajustada de cada actor frente a su número de proyectos, con los
     límites de 95 % y 99,8 % alrededor de la tasa global."""
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     fig, ax = plt.subplots(figsize=(8.5, 4.6))
     ev = t[t["n"] >= info["n_min"]]
     p0 = info["tasa_global"]
@@ -294,7 +294,7 @@ def fig_embudo(t: pd.DataFrame, info: dict, etiquetar: str = "atipicos"):
 # ----------------------------------------------------------------------------
 
 def paso_semaforo_actor(df: pd.DataFrame, d: DatosIntegrados) -> pd.DataFrame:
-    """Categoría del semáforo PIMRE en la que terminan liquidándose los proyectos de cada sede y
+    """Categoría del semáforo de liquidación en la que terminan liquidándose los proyectos de cada sede y
     facultad (con al menos N_MIN proyectos), estimada con Kaplan-Meier."""
     partes = [distribucion_km(df).assign(nivel="Total")]
     for nivel in [n for n in ("sede_", "facultad") if not (n == "sede_" and d.sede is not None)]:
@@ -377,7 +377,7 @@ tiempo más o menos de lo que se esperaría, dado el tipo de proyectos que manej
   es FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION en Hermes (60 días sin contrato; 6 meses con
   entidad contratante; 180 días si falta).
   Todos tuvieron el mismo tiempo para liquidarse, así que es una proporción simple, sin censura.
-- Secundario (semáforo PIMRE): {ipl.lower()}.
+- Secundario (semáforo de liquidación): {ipl.lower()}.
   {c.loc[ipl, 'porcentaje_IC95']} de {c.loc[ipl, 'proyectos']} proyectos que ya cumplieron esa fecha. Mide qué tan grave
   es el incumplimiento: liquidar tarde, pero antes de que el semáforo sea crítico.
 - Población: la misma de M3 (proyectos establecidos que terminaron ejecución desde 2018).

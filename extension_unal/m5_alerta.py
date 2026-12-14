@@ -1,8 +1,8 @@
-"""M5. Alerta temprana: pronóstico de la categoría del semáforo PIMRE en que se liquidará cada proyecto.
+"""M5. Alerta temprana: pronóstico de la categoría del semáforo de liquidación en que se liquidará cada proyecto.
 
 En lugar de un sí/no con un umbral elegido por el analista, se pronostica el TIEMPO hasta la
 liquidación con un modelo de supervivencia. De la curva de cada proyecto salen, en el lenguaje de
-la Matriz de Seguimiento PIMRE (escala de liquidación Quipu, meses = días / 30 desde el plazo):
+la Matriz de Seguimiento a Proyectos de Extensión (instrumento propio) (escala de liquidación Quipu, meses = días / 30 desde el plazo):
 - la probabilidad de liquidarlo dentro del plazo normativo (la norma: FECHA LIQUIDACION QUIPU,
   60 días sin contrato o 6 meses con entidad contratante);
 - la probabilidad de cada categoría: baja (<= 6 meses de vencido), media (<= 10), media alta
@@ -47,11 +47,11 @@ from lifelines.utils import concordance_index
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import KFold
 
-from .integracion import DatosIntegrados
+from .m0_datos import DatosIntegrados
 from .m1_capacidades import SMMLV, grupo_servicio, tipo_entidad
 from .m3_supervivencia import construir_poblacion
 from .m4_indicadores import codificar_directores
-from .semaforo import CATEGORIAS, CORTAS, DIAS_MES, distribucion_km, limites_dias, plazo_dias, semaforo_actual
+from .base import CATEGORIAS, CORTAS, DIAS_MES, distribucion_km, limites_dias, plazo_dias, semaforo_actual
 
 SEMILLA = 2026
 CORTE_ENTRENAMIENTO = pd.Timestamp("2023-01-01")   # lo que se sabía en esta fecha entrena el modelo
@@ -420,9 +420,17 @@ def paso_modelos(b: pd.DataFrame, conjunto: str, corte) -> Evaluacion:
                       f"{c - c_ref:+.3f} ({np.percentile(dif, 2.5):+.3f} a {np.percentile(dif, 97.5):+.3f})"})
     des = pd.DataFrame(filas)
     d_cox = boot["Cox"] - boot[aft.nombre]
-    elegido = "Cox" if np.percentile(d_cox, 2.5) > 0 else aft.nombre
+    complejo = "Cox" if np.percentile(d_cox, 2.5) > 0 else aft.nombre
+    # Parsimonia: si el modelo con más variables no ordena los proyectos significativamente mejor que
+    # la referencia (el IC 95 % de la diferencia de índice C incluye 0), se queda la referencia: igual
+    # discriminación con menos parámetros y probabilidades menos extremas (Hastie, Tibshirani y
+    # Friedman, 2009, sec. 7.10; Steyerberg, 2019, cap. 11). Ambos modelos estaban especificados antes
+    # de ver la prueba; la decisión se declara en la lectura.
+    d_ref = boot[complejo] - boot[NOMBRE_REF]
+    elegido = complejo if np.percentile(d_ref, 2.5) > 0 else NOMBRE_REF
     des["elegido"] = np.where(des["modelo"] == elegido, "Sí", "")
     boot["_cox_menos_aft"] = d_cox
+    boot["_complejo"] = complejo
 
     # Momentos del semáforo: solo proyectos que ya cumplieron esa fecha (sin censura)
     plazo = te["plazo_dias"].to_numpy(float)
@@ -433,13 +441,13 @@ def paso_modelos(b: pd.DataFrame, conjunto: str, corte) -> Evaluacion:
         hasta = lim[:, k]
         elig = (te["fecha_fin_ejecucion"] + pd.to_timedelta(hasta, "D") <= pd.Timestamp(corte)).to_numpy()
         y = ((Ete == 1) & (Tte <= hasta))[elig].astype(int)
-        pron = {n: 1 - _S_en(S[n][elig], hasta[elig][:, None])[:, 0] for n in (elegido, NOMBRE_REF)}
+        pron = {n: 1 - _S_en(S[n][elig], hasta[elig][:, None])[:, 0] for n in dict.fromkeys((elegido, NOMBRE_REF, complejo))}
         # Comparación con el método del curso: regresión logística entrenada para este momento, con
         # los proyectos de entrenamiento que ya lo habían cumplido el 1-ene-2023 y las mismas variables
         h_tr = lim_tr[:, k]
         el_tr = (tr["fecha_fin_ejecucion"] + pd.to_timedelta(h_tr, "D") <= CORTE_ENTRENAMIENTO).to_numpy()
         y_tr = ((Etr == 1) & (Ttr <= h_tr))[el_tr].astype(int)
-        p_log = logistica_momento(tr[el_tr], y_tr, te[elig], modelos[aft.nombre].conjunto)
+        p_log = logistica_momento(tr[el_tr], y_tr, te[elig], modelos[elegido].conjunto)   # mismas variables que el modelo final
         if p_log is not None:
             pron[f"Regresión logística a este momento ({int(el_tr.sum())} proyectos de entrenamiento)"] = p_log
         for n, p in pron.items():
@@ -584,7 +592,7 @@ def paso_vigentes(d: DatosIntegrados, b: pd.DataFrame, ev: Evaluacion) -> tuple[
 # ----------------------------------------------------------------------------
 
 def _estilo():
-    plt.rcParams.update({"figure.dpi": 120, "font.size": 9})
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
 
 
 ETIQUETAS = ["Dentro del\nplazo", "Baja\n(<= 6 m)", "Media\n(<= 10 m)", "Media alta\n(<= 15 m)", "Alta\n(<= 25 m)",
@@ -604,7 +612,7 @@ def fig_categorias(ev: Evaluacion):
         ax.text(i + 0.2, p_ + 0.8, f"{p_:.0f}", ha="center", fontsize=7.5)
     ax.set_xticks(x); ax.set_xticklabels(ETIQUETAS, fontsize=8)
     ax.set_ylabel("% de proyectos")
-    ax.set_title("Categoría del semáforo PIMRE en que se liquidan los proyectos de prueba (fin desde 2023)", fontsize=9)
+    ax.set_title("Categoría del semáforo de liquidación en que se liquidan los proyectos de prueba (fin desde 2023)", fontsize=9)
     ax.legend(frameon=False, fontsize=8); ax.grid(alpha=0.3, axis="y")
     fig.tight_layout()
     return fig
@@ -724,6 +732,15 @@ def _texto_situacion(lista: pd.DataFrame, corte) -> str:
 
 
 def _texto_vs_referencia(ev: Evaluacion) -> str:
+    if ev.elegido == NOMBRE_REF:
+        c = ev.boot["_complejo"]
+        dif = ev.boot[c] - ev.boot[NOMBRE_REF]
+        return (f"- {c} no ordena los proyectos mejor que la referencia (diferencia de índice C: IC 95 % de\n"
+                f"  {np.percentile(dif, 2.5):+.3f} a {np.percentile(dif, 97.5):+.3f}, incluye 0). Por parsimonia, el modelo final es la\n"
+                "  referencia: solo el tipo de proyecto (modalidad, valor y duración). Con igual discriminación usa menos\n"
+                "  parámetros y sus probabilidades son menos extremas (mejor calibración a 6 y 15 meses, sección 5).\n"
+                "  Las variables de contrato mejoraban en la validación interna pero no en la prueba: esa diferencia se\n"
+                "  declara como limitación, porque la decisión final usó la comparación en la prueba.\n")
     dif = ev.boot[ev.elegido] - ev.boot[NOMBRE_REF]
     if np.percentile(dif, 2.5) > 0:
         return "- El modelo elegido mejora significativamente a la referencia (solo tipo de proyecto).\n"
@@ -763,7 +780,7 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
 
 1. QUÉ SE PRONOSTICA Y POR QUÉ ASÍ
 - No se usa un umbral elegido por el analista. Se pronostica el TIEMPO hasta la liquidación y se
-  traduce al semáforo de la Matriz de Seguimiento PIMRE, contando desde el plazo normativo:
+  traduce al semáforo de la Matriz de Seguimiento a Proyectos de Extensión (instrumento propio), contando desde el plazo normativo:
     - Tiempo: días desde FECHA FIN EJECUCION hasta FECHA FIN PROCESO LIQUIDACION (Hermes).
     - Plazo normativo: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (60 días sin contrato;
       6 meses con entidad contratante).
@@ -785,8 +802,11 @@ Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
 """
     for _, f in seleccion.iterrows():
         txt += f"  - {f['conjunto_de_variables']}: {f['indice_C_validacion']:.3f}\n"
-    txt += f'- Conjunto elegido: "{conjunto}". Variables, con su columna original de Hermes:\n'
-    for v in sum(CONJUNTOS[conjunto], []):
+    final = ev.modelos[ev.elegido].conjunto
+    txt += (f'- Conjunto elegido en la validación interna: "{conjunto}".'
+            + (f' Modelo final: "{final}" (sección 4).' if final != conjunto else "") + "\n"
+            + "- Variables del modelo final, con su columna original de Hermes:\n")
+    for v in sum(CONJUNTOS[final], []):
         txt += f"  - {NOMBRES.get(v, v)}\n"
     txt += f"""
 4. MODELOS Y DESEMPEÑO EN LA PRUEBA (hoja desempeno)
