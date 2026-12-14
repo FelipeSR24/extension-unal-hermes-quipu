@@ -216,19 +216,22 @@ def tabla_salida(t: pd.DataFrame) -> pd.DataFrame:
     # p-valor bilateral exacto (Poisson-binomial): el doble de la cola más pequeña, con tope 1
     out["p_exacto_bilateral"] = np.minimum(1, 2 * out[["p_cola_superior", "p_cola_inferior"]].min(axis=1)).round(4)
     orden = {c: i for i, c in enumerate(CLASES)}
-    out["_o"] = out["clasificacion"].map(orden).fillna(9)
+    out["_o"] = out["clasificacion_sobredispersion"].map(orden).fillna(9)
     out = out.sort_values(["indicador", "_o", "oe"], ascending=[True, True, False])
     out = out[out["n"] >= N_MIN]  # solo actores clasificables: tablas cortas
     cols = ["indicador", "actor"] + (["sede"] if "sede" in out else []) + [
-        "n", "observados", "observado_IC95", "esperado_%", "O/E_IC95", "ajustado_%", "p_exacto_bilateral", "clasificacion",
-        "atipico_sobredispersion", "valor_millones"]
-    return out[cols].rename(columns={"n": "proyectos", "observados": "con_buen_resultado"})
+        "n", "observados", "observado_IC95", "esperado_%", "O/E_IC95", "ajustado_%", "p_exacto_bilateral", "clasificacion_sobredispersion",
+        "clasificacion", "valor_millones"]
+    return out[cols].rename(columns={"n": "proyectos", "observados": "con_buen_resultado",
+                                     "clasificacion_sobredispersion": "clase_con_sobredispersion",
+                                     "clasificacion": "clase_solo_azar"})
 
 
 def _resumen(infos: list[dict], tablas: list[pd.DataFrame]) -> pd.DataFrame:
     filas = []
     for info, t in zip(infos, tablas):
-        cuenta = t["clasificacion"].value_counts()
+        cuenta = t["clasificacion_sobredispersion"].value_counts()
+        cuenta_azar = t["clasificacion"].value_counts()
         fila = {"indicador": info["indicador"], "nivel": info["nivel"], "actores": info["actores"],
                 "evaluados (n >= %d)" % N_MIN: info["actores_evaluados"],
                 "tasa_global_%": round(info["tasa_global"] * 100, 1),
@@ -236,6 +239,8 @@ def _resumen(infos: list[dict], tablas: list[pd.DataFrame]) -> pd.DataFrame:
                 "phi_usado": round(info["phi_usado"], 2)}
         for c in CLASES:
             fila[c] = int(cuenta.get(c, 0))
+        fila["fuera de lo esperado solo por azar (sin phi)"] = int(
+            sum(cuenta_azar.get(c, 0) for c in CLASES if c != "Dentro de lo esperado"))
         fila["atipicos aun con sobredispersion"] = int((t["atipico_sobredispersion"] == "Sí").sum())
         filas.append(fila)
     return pd.DataFrame(filas)
@@ -246,43 +251,48 @@ def _resumen(infos: list[dict], tablas: list[pd.DataFrame]) -> pd.DataFrame:
 # ----------------------------------------------------------------------------
 
 def fig_embudo(t: pd.DataFrame, info: dict, etiquetar: str = "atipicos"):
-    """Gráfico de embudo: tasa ajustada de cada actor frente a su número de proyectos, con los
-    límites de 95 % y 99,8 % alrededor de la tasa global."""
+    """Gráfico de embudo con el mismo criterio exacto de la clasificación. Límites binomiales
+    exactos de 95 % y 99,8 % alrededor de la tasa global (gris) y los mismos ampliados por la
+    sobredispersión phi (rojo). Cada actor se ubica en la posición que deja su misma cola exacta
+    Poisson-binomial (columna posicion), así que queda fuera de una línea si y solo si su prueba
+    exacta lo clasifica fuera. El color es la clase con sobredispersión."""
     plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     fig, ax = plt.subplots(figsize=(8.5, 4.6))
     ev = t[t["n"] >= info["n_min"]]
     p0 = info["tasa_global"]
-    n = np.linspace(max(info["n_min"], 1), ev["n"].max() * 1.05, 300)
-    n = np.unique(np.round(n))
+    n = np.unique(np.round(np.linspace(max(info["n_min"], 1), ev["n"].max() * 1.05, 300)))
     for conf, estilo in ((0.95, "--"), (0.998, ":")):
-        li, ls = limites_embudo_exactos(p0, n, conf)   # binomiales exactos (Spiegelhalter, 2005)
+        li, ls = limites_embudo_exactos(p0, n, conf)
         ax.plot(n, li * 100, color="grey", ls=estilo, lw=1)
         ax.plot(n, ls * 100, color="grey", ls=estilo, lw=1)
     if info["phi_usado"] > 1:
-        li, ls = limites_embudo(p0, n, info["z_998"], info["phi_usado"])
-        ax.plot(n, li * 100, color="#c00000", ls="-", lw=0.7, alpha=0.6)
-        ax.plot(n, ls * 100, color="#c00000", ls="-", lw=0.7, alpha=0.6,
-                label=f"99,8 % con sobredispersión (phi = {info['phi_usado']:.1f})")
+        for conf, estilo in zip(info["conf_phi"], ("--", ":")):
+            li, ls = limites_embudo_exactos(p0, n, conf)
+            ax.plot(n, li * 100, color="#c00000", ls=estilo, lw=0.9, alpha=0.7)
+            ax.plot(n, ls * 100, color="#c00000", ls=estilo, lw=0.9, alpha=0.7)
+        ax.plot([], [], color="#c00000", lw=0.9, label=f"Ampliados por sobredispersión (phi = {info['phi_usado']:.2f})")
+    ax.plot([], [], color="grey", lw=0.9, label="Sin sobredispersión (solo azar)")
     ax.axhline(p0 * 100, color="#333333", lw=0.9, label=f"Global: {p0 * 100:.1f} %")
     for c in CLASES:
-        s = ev[ev["clasificacion"] == c]
-        if len(s):
-            ax.scatter(s["n"], s["tasa_ajustada"] * 100, s=22 if len(ev) > 60 else 40, color=COLORES[c],
-                       alpha=0.85, edgecolor="white", lw=0.4, label=f"{c} ({len(s)})", zorder=3)
+        s_ = ev[ev["clasificacion_sobredispersion"] == c]
+        if len(s_):
+            ax.scatter(s_["n"], s_["posicion"] * 100, s=22 if len(ev) > 60 else 40, color=COLORES[c],
+                       alpha=0.85, edgecolor="white", lw=0.4, label=f"{c} ({len(s_)})", zorder=3)
     marcar = ev if etiquetar == "todos" else ev[ev["atipico_sobredispersion"] == "Sí"]
     if etiquetar != "ninguno":
         for _, r in marcar.iterrows():
             txt = str(r["actor"])
-            txt = txt if len(txt) <= 28 else txt[:26] + "…"
-            ax.annotate(txt, (r["n"], r["tasa_ajustada"] * 100), fontsize=6.5, xytext=(3, 2),
+            import textwrap
+            txt = textwrap.fill(txt, 30)
+            ax.annotate(txt, (r["n"], r["posicion"] * 100), fontsize=6.5, xytext=(3, 2),
                         textcoords="offset points", color="#333333")
     ax.set_xscale("log")
     ax.set_xlabel("Proyectos del actor (escala logarítmica)")
-    ax.set_ylabel("% ajustado por tipo de proyecto")
+    ax.set_ylabel("% ajustado por tipo de proyecto\n(escala de la tasa global)")
     ax.set_ylim(-2, 102)
     ax.set_title(f"{info['nivel']}: {info['indicador'].lower()}\n"
-                 f"Límites binomiales exactos de 95 % (--) y 99,8 % (··) alrededor del {p0 * 100:.0f} % global; "
-                 "color = clase con la distribución exacta de cada actor", fontsize=9)
+                 "Límites binomiales exactos de 95 % (--) y 99,8 % (··); color = clase exacta con sobredispersión",
+                 fontsize=9)
     ax.grid(alpha=0.3)
     ax.legend(frameon=False, fontsize=7, loc="upper left", bbox_to_anchor=(1, 1))
     fig.tight_layout()
@@ -349,7 +359,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
 
 
 def _lista(t: pd.DataFrame, clase_inicio: str, maximo: int = 8) -> str:
-    s = t[t["clasificacion"].str.startswith(clase_inicio)]
+    s = t[t["clase_con_sobredispersion"].str.startswith(clase_inicio)]
     if s.empty:
         return "ninguno"
     nombres = [f"{a} (O/E {oe.split(' ')[0]})" for a, oe in zip(s["actor"], s["O/E_IC95"])]

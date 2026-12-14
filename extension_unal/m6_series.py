@@ -512,6 +512,216 @@ def _coef(res, nombre):
 
 
 # ----------------------------------------------------------------------------
+# Revisión: intervención, candidatos, comparación con origen móvil, atípicos y bootstrap
+# ----------------------------------------------------------------------------
+
+def _efecto_millones(beta, lam, nivel):
+    return float(invertir(nivel + beta, lam) - invertir(nivel, lam))
+
+
+def _valido(cand: pd.DataFrame) -> pd.Series:
+    return (cand["ljung_box_p"] > 0.05) & (cand["min_raiz"] > RAIZ_MINIMA) & cand["convergio"] & (cand["max_p_arma"] <= 0.05)
+
+
+def _efecto_candidato(z, X, orden, estacional, nombre, lam, nivel, aicc):
+    try:
+        res = _ajustar(z, X, orden, estacional, robusto=True, maxiter=500)
+    except Exception:
+        return None
+    nombres = list(res.model.param_names)
+    if "x1" not in nombres:          # la intervención es la primera columna de X (statsmodels: x1)
+        return None
+    i = nombres.index("x1")
+    b = float(res.params[i]); li, ls = np.asarray(res.conf_int())[i]
+    return {"modelo": nombre, "AICc_entrenamiento": aicc, "beta_intervencion": b,
+            "efecto_millones_mes": _efecto_millones(b, lam, nivel),
+            "efecto_ic95": f"{_efecto_millones(li, lam, nivel):,.0f} a {_efecto_millones(ls, lam, nivel):,.0f}",
+            "efecto_%": (np.exp(b) - 1) * 100 if lam == 0 else np.nan,
+            "p_valor": float(res.pvalues[i])}
+
+
+def paso_candidatos_intervencion(sr: "Serie", desc: "Descripcion", ident: "Identificacion") -> pd.DataFrame:
+    """Efecto de la intervención en todos los candidatos válidos (residuos blancos, coeficientes
+    significativos, raíces fuera del círculo unitario), estimado con toda la serie y errores
+    robustos. Muestra si la conclusión sobre la pandemia depende del modelo elegido."""
+    cand = ident.cand[_valido(ident.cand)].copy()
+    if cand.empty:
+        cand = ident.cand.head(10).copy()
+    cand = cand.sort_values("AICc").head(30)
+    z, X, lam = desc.z.values, ident.X, desc.lam
+    nivel = float(np.mean(z))
+    tareas = [(z, X, f["orden"], f["estacional"], f["modelo"], lam, nivel, f["AICc"]) for _, f in cand.iterrows()]
+    filas = [f for f in _paralelo(_efecto_candidato, tareas) if f is not None]
+    t = pd.DataFrame(filas)
+    if t.empty:
+        return t
+    t = t.merge(cand[["modelo", "ljung_box_p", "n_parametros"]], on="modelo")
+    t["dentro_de_2_AICc"] = np.where(t["AICc_entrenamiento"] <= t["AICc_entrenamiento"].min() + 2, "Sí", "")
+    t["elegido"] = np.where(t["modelo"] == ident.eleg["modelo"], "Sí", "")
+    return t.sort_values("AICc_entrenamiento").reset_index(drop=True)
+
+
+def entrada_transferencia(x: np.ndarray, delta: float) -> np.ndarray:
+    """Entrada filtrada por omega / (1 - delta B) (Box y Tiao, 1975): x*_t = x_t + delta x*_{t-1}.
+    delta = 0 es el escalón; delta cerca de 1, un efecto que se acumula y se disipa despacio."""
+    out = np.zeros(len(x))
+    for t in range(len(x)):
+        out[t] = x[t] + (delta * out[t - 1] if t else 0)
+    return out
+
+
+def paso_transferencia(sr: "Serie", desc: "Descripcion", ident: "Identificacion",
+                       deltas=np.round(np.arange(0, 0.95, 0.1), 1)) -> tuple[pd.DataFrame, dict]:
+    """Función de transferencia de primer orden para la intervención: omega / (1 - delta B) aplicado
+    al indicador abril-agosto de 2020. delta se elige por máxima verosimilitud de perfil. El efecto
+    total (suma en el tiempo, en log) es omega * suma(x*). Se compara con el escalón (delta = 0)."""
+    z, X, lam, eleg = desc.z.values, ident.X, desc.lam, ident.eleg
+    x = sr.x.values
+    filas, ajustes = [], {}
+    for dl in deltas:
+        XX = X.copy()
+        XX[:, 0] = entrada_transferencia(x, dl)
+        try:
+            res = _ajustar(z, XX, eleg["orden"], eleg["estacional"], robusto=True, maxiter=500)
+        except Exception:
+            continue
+        nombres = list(res.model.param_names)
+        i = nombres.index("x1")
+        w = float(res.params[i])
+        filas.append({"delta": dl, "log_verosimilitud": res.llf, "AICc": _aicc(res) + 2 * (dl > 0),
+                      "omega": w, "p_valor_omega": float(res.pvalues[i]),
+                      "efecto_inicial_%": (np.exp(w) - 1) * 100 if lam == 0 else np.nan,
+                      "meses_hasta_disipar_90%": (np.log(0.1) / np.log(dl)) if dl > 0 else 0.0})
+        ajustes[dl] = (res, XX[:, 0])
+    t = pd.DataFrame(filas)
+    mejor = float(t.loc[t["log_verosimilitud"].idxmax(), "delta"])
+    t["elegido_por_verosimilitud"] = np.where(t["delta"] == mejor, "Sí", "")
+    # razón de verosimilitudes del delta elegido frente al escalón (1 gl)
+    lr = 2 * (t["log_verosimilitud"].max() - t.loc[t["delta"] == 0, "log_verosimilitud"].iloc[0])
+    info = {"delta": mejor, "lr": lr, "p_lr": float(stats.chi2.sf(lr, 1)),
+            "escalon_aicc": float(t.loc[t["delta"] == 0, "AICc"].iloc[0]),
+            "mejor_aicc": float(t.loc[t["delta"] == mejor, "AICc"].iloc[0])}
+    return t, info
+
+
+def _hw_pronostico(z_ent, s, h, lam):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        hw = ExponentialSmoothing(z_ent, trend="add", damped_trend=True, seasonal="add", seasonal_periods=s).fit()
+    return invertir(hw.forecast(h), lam)
+
+
+def _origen(z, X, y, orden, estacional, t, h, s, lam):
+    try:
+        r = _ajustar(z[:t], X[:t], orden, estacional, maxiter=300)
+        f = _pronostico(r, h, X[t:t + h])
+        m = media_original(f.predicted_mean, f.var_pred_mean, lam)
+        hw = _hw_pronostico(z[:t], s, h, lam)
+        return t, np.asarray(y[t:t + h]), np.asarray(m), np.asarray(hw)
+    except Exception:
+        return None
+
+
+def diebold_mariano(e1: np.ndarray, e2: np.ndarray, h: int) -> tuple[float, float]:
+    """Prueba de Diebold y Mariano (1995) con la corrección de muestra pequeña de Harvey, Leybourne y
+    Newbold (1997), sobre la pérdida cuadrática. H0: igual precisión. d = e1^2 - e2^2; varianza de
+    largo plazo con h - 1 autocovarianzas; estadístico con t de n - 1 gl."""
+    d = e1 ** 2 - e2 ** 2
+    n = len(d)
+    dm = d.mean()
+    gam = [np.mean((d[k:] - dm) * (d[:n - k] - dm)) for k in range(h)]
+    v = (gam[0] + 2 * sum(gam[1:])) / n
+    if v <= 0:
+        return np.nan, np.nan
+    est = dm / np.sqrt(v) * np.sqrt((n + 1 - 2 * h + h * (h - 1) / n) / n)
+    return float(est), float(2 * stats.t.sf(abs(est), n - 1))
+
+
+def paso_origen_movil(sr: "Serie", desc: "Descripcion", ident: "Identificacion", origenes: int = 24) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Validación con origen móvil (ventana creciente; Hyndman y Athanasopoulos, 2021, sec. 5.10):
+    para cada uno de los últimos `origenes` puntos de partida se reestima el modelo y Holt-Winters
+    con los datos hasta ese mes y se pronostican 12 meses. Errores por horizonte y prueba de
+    Diebold-Mariano a 1, 6 y 12 meses."""
+    y, z, X, s, lam, eleg = sr.y.values, desc.z.values, ident.X, sr.s, desc.lam, ident.eleg
+    n, h = len(z), s
+    ts = list(range(n - h - origenes + 1, n - h + 1))
+    res = [r for r in _paralelo(_origen, [(z, X, y, eleg["orden"], eleg["estacional"], t, h, s, lam) for t in ts]) if r]
+    E1 = np.array([r[1] - r[2] for r in res]); E2 = np.array([r[1] - r[3] for r in res])
+    OBS = np.array([r[1] for r in res])
+    filas = []
+    for k in range(h):
+        filas.append({"horizonte_meses": k + 1, "origenes": len(res),
+                      "MAPE_modelo_%": float(np.mean(np.abs(E1[:, k]) / np.clip(OBS[:, k], 1, None)) * 100),
+                      "MAPE_holt_winters_%": float(np.mean(np.abs(E2[:, k]) / np.clip(OBS[:, k], 1, None)) * 100)})
+    porh = pd.DataFrame(filas)
+    dm = []
+    for k in (1, 6, 12):
+        est, p = diebold_mariano(E1[:, k - 1], E2[:, k - 1], k)
+        dm.append({"horizonte_meses": k, "estadistico_DM_HLN": est, "p_valor": p,
+                   "RMSE_modelo": float(np.sqrt(np.mean(E1[:, k - 1] ** 2))),
+                   "RMSE_holt_winters": float(np.sqrt(np.mean(E2[:, k - 1] ** 2)))})
+    dm = pd.DataFrame(dm)
+    dm["conclusion_5pct"] = np.where(dm["p_valor"] < 0.05, "Precisión distinta", "Sin diferencia significativa")
+    porh.attrs["origenes"] = (str(sr.y.index[ts[0] - 1]), str(sr.y.index[ts[-1] - 1]))
+    return porh, dm
+
+
+def paso_atipicos(sr: "Serie", desc: "Descripcion", ident: "Identificacion", final: "ModeloFinal",
+                  umbral: float = 3.0) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Atípicos aditivos (AO; Chen y Liu, 1993): meses con residuo estandarizado mayor que `umbral`
+    en valor absoluto. Se agrega una variable indicadora por cada uno, se reestima y se repite la
+    validación de supuestos. Es un análisis de sensibilidad: muestra si la falta de normalidad u
+    homocedasticidad se debe a unos pocos meses y si cambia el efecto de la intervención."""
+    s, z, lam, eleg, X = sr.s, desc.z.values, desc.lam, ident.eleg, ident.X
+    r = pd.Series(final.res.resid, index=sr.y.index).iloc[final.res.loglikelihood_burn:]
+    zr = (r - r.mean()) / r.std()
+    meses = zr[zr.abs() > umbral].index
+    filas = [{"periodo": str(p), "residuo_estandarizado": float(zr[p]), "valor_observado_millones": float(sr.y[p])}
+             for p in meses]
+    if not len(meses):
+        return pd.DataFrame(filas), pd.DataFrame(), {}
+    XX = np.column_stack([X] + [(sr.y.index == p).astype(float) for p in meses])
+    res = _ajustar(z, XX, eleg["orden"], eleg["estacional"], robusto=True, maxiter=500)
+    rr = res.resid[res.loglikelihood_burn:]
+    fin_interv = int(np.flatnonzero(sr.x.values)[-1]) + 1 if sr.x.values.any() else 0
+    inicio = max(3 * s, len(res.params) + s, fin_interv + 1)
+    cus = cusumsq(z, XX, eleg["orden"], eleg["estacional"], res.params, inicio)
+    diag = diagnostico_residuos(rr, s, _gl_arma(res), cus)
+    nombres = list(res.model.param_names)
+    i = nombres.index("x1")
+    b, (li, ls) = float(res.params[i]), np.asarray(res.conf_int())[i]
+    nivel = float(np.mean(z))
+    info = {"efecto": _efecto_millones(b, lam, nivel), "efecto_inf": _efecto_millones(li, lam, nivel),
+            "efecto_sup": _efecto_millones(ls, lam, nivel), "p": float(res.pvalues[i]),
+            "efecto_%": (np.exp(b) - 1) * 100 if lam == 0 else np.nan, "n_atipicos": len(meses)}
+    return pd.DataFrame(filas), diag, info
+
+
+def pronostico_bootstrap(sr: "Serie", desc: "Descripcion", ident: "Identificacion", final: "ModeloFinal",
+                         B: int = 1000, semilla: int = 2026) -> pd.DataFrame:
+    """Intervalos de pronóstico por bootstrap de residuos (Hyndman y Athanasopoulos, 2021, sec. 5.5):
+    se simulan B trayectorias futuras del modelo final con innovaciones remuestreadas de sus
+    residuos; los cuantiles 2,5 % y 97,5 % (y 10 % y 90 %) de las trayectorias, en la escala
+    original, dan intervalos que no suponen normalidad."""
+    y, s, lam, res = sr.y, sr.s, desc.lam, final.res
+    futuro = pd.period_range(y.index[-1] + 1, periods=s, freq=y.index.freq)
+    Xf, _ = matriz_exog(futuro, pd.Series(0.0, index=futuro), s, ident.deterministica)
+    if res.model.k_exog == Xf.shape[1] + 1:
+        Xf = np.column_stack([np.ones(len(Xf)), Xf])
+    r = np.asarray(res.resid[res.loglikelihood_burn:])
+    r = r - r.mean()
+    rng = np.random.default_rng(semilla)
+    tray = np.empty((B, s))
+    for b in range(B):
+        innov = rng.choice(r, size=s, replace=True)
+        sim = res.simulate(s, anchor="end", exog=Xf, measurement_shocks=np.zeros(s), state_shocks=innov[:, None])
+        tray[b] = invertir(np.asarray(sim).ravel(), lam)
+    q = np.quantile(tray, [0.025, 0.10, 0.5, 0.90, 0.975], axis=0)
+    return pd.DataFrame({"media_bootstrap": tray.mean(axis=0), "li_95_bootstrap": q[0], "li_80_bootstrap": q[1],
+                         "ls_80_bootstrap": q[3], "ls_95_bootstrap": q[4]}, index=futuro).clip(lower=0)
+
+
+# ----------------------------------------------------------------------------
 # Figuras
 # ----------------------------------------------------------------------------
 
@@ -694,7 +904,7 @@ def fig_pronostico(y: pd.Series, val: "Validacion", pron: pd.DataFrame):
     ax.fill_between(tp, pron["li_95"], pron["ls_95"], color="#c00000", alpha=0.12, label="IC 95 %")
     ax.fill_between(tp, pron["li_80"], pron["ls_80"], color="#c00000", alpha=0.2, label="IC 80 %")
     ax.set_title("Validación y pronóstico")
-    ax.set_ylabel("Millones de pesos"); ax.grid(alpha=0.3); ax.legend(frameon=False, ncol=3, fontsize=8)
+    ax.set_ylabel("Millones de pesos constantes"); ax.grid(alpha=0.3); ax.legend(frameon=False, ncol=3, fontsize=8)
     fig.tight_layout()
     return fig
 
@@ -1149,6 +1359,26 @@ def ejecutar(d: DatosIntegrados, carpeta: Path, sr: Serie | None = None, desc: D
     if sens is not None:
         tablas["sensibilidad"] = sens
     tablas["pronostico"] = pron_tabla
+    ult = sr.y.iloc[-sr.s:]
+    tablas["resumen_efecto"] = pd.DataFrame([{
+        "efecto_millones_mes": final.efecto["estimacion"], "efecto_ic95_inf": final.efecto["ic95_inf"],
+        "efecto_ic95_sup": final.efecto["ic95_sup"], "nivel_medio_millones": float(invertir(np.mean(desc.z), desc.lam)),
+        "media_ultimos_12": float(ult.mean()), "suma_ultimos_12": float(ult.sum()),
+        "suma_pronostico_12": float(pron["pronostico"].sum()),
+        "media_sin_pandemia": float(sr.y[sr.x == 0].mean()), "lambda": desc.lam}])
+    # Revisión: intervención en todos los candidatos, función de transferencia, origen móvil,
+    # atípicos aditivos e intervalos por bootstrap
+    tablas["candidatos_intervencion"] = paso_candidatos_intervencion(sr, desc, ident)
+    tf, tf_info = paso_transferencia(sr, desc, ident)
+    tablas["transferencia"] = (tf, pd.DataFrame([tf_info]))
+    porh, dm = paso_origen_movil(sr, desc, ident)
+    dm["primer_origen"], dm["ultimo_origen"] = porh.attrs["origenes"]
+    tablas["origen_movil"] = (porh, dm)
+    ao, ao_diag, ao_info = paso_atipicos(sr, desc, ident, final)
+    if len(ao):
+        tablas["atipicos"] = (ao, ao_diag, pd.DataFrame([ao_info]))
+    boot = pronostico_bootstrap(sr, desc, ident, final)
+    tablas["pronostico_bootstrap"] = boot.round(1).reset_index(names="periodo").assign(periodo=lambda t: t["periodo"].astype(str))
     lectura = _lectura(d, sr.y, sr.s, desc.lam, desc.f_tend, desc.f_est, desc.kw_p, ident.deterministica,
                        ident.ruta, ident.eleg, ident.cand, val.comparacion, final.coef, final.diagnostico,
                        pron, final.efecto, perfil, sr.info, ident.raiz, sens)

@@ -41,13 +41,12 @@ from scipy import stats
 
 from .estadistica import chi_cuadrado
 from .m0_datos import DatosIntegrados
+from .base import SMMLV  # noqa: F401  (se reexporta)
 from .m4_indicadores import codificar_directores
 
 INICIO = pd.Timestamp("2018-01-01")
 # Salario mínimo mensual legal vigente por año (decretos del Ministerio del Trabajo; 2015: Decreto
 # 2731 de 2014; 2026: Decreto 1469 de 2025 y Decreto 0159 de 2026, transitorio, mismo valor).
-SMMLV = {2013: 589500, 2014: 616000, 2015: 644350, 2016: 689455, 2017: 737717, 2018: 781242, 2019: 828116,
-         2020: 877803, 2021: 908526, 2022: 1000000, 2023: 1160000, 2024: 1300000, 2025: 1423500, 2026: 1750905}
 MIN_FILA_CA = 30         # contratos mínimos para que una unidad defina los ejes (nacional)
 MIN_FILA_CA_SEDE = 10    # lo mismo con una sola sede; las demás unidades entran como suplementarias
 SEGMENTOS_CA = 8         # segmentos UNSPSC más frecuentes; el resto se agrupa
@@ -188,7 +187,9 @@ def games_howell(y: pd.Series, g: pd.Series) -> pd.DataFrame:
 
 
 def paso_anova_valor(h: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """¿Difiere el valor de los proyectos entre tipos de servicio? ANOVA de una vía sobre el logaritmo
+    """¿Difiere el valor de los proyectos entre tipos de servicio? Es un análisis observacional (los
+    tipos de servicio no se asignan al azar), no un diseño de experimentos: describe diferencias, no
+    efectos causales. ANOVA de una vía sobre el logaritmo
     del valor en SMMLV (el valor es muy asimétrico; en logaritmos la diferencia de medias es una razón
     de medias geométricas). Supuestos: normalidad de los residuos (D'Agostino y Pearson, 1973, porque con
     miles de datos Shapiro-Wilk no aplica) y varianzas iguales (Levene centrado en la mediana, de
@@ -216,7 +217,17 @@ def paso_anova_valor(h: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     glw = (k ** 2 - 1) / (3 * tmp)
     pw = float(stats.f.sf(Fw, k - 1, glw))
     kw = stats.kruskal(*grupos)
+    # Los proyectos de un mismo director no son independientes: prueba de Wald de igualdad de medias
+    # con errores estándar robustos por conglomerado (director), sobre la misma regresión del ANOVA
+    import statsmodels.formula.api as smf
+    xd = x.dropna(subset=["director"])
+    ols = smf.ols("log_valor ~ C(servicio)", data=xd).fit(cov_type="cluster", cov_kwds={"groups": xd["director"]})
+    nombres = [c for c in ols.params.index if c.startswith("C(servicio)")]
+    wald = ols.wald_test(" , ".join(f"{c} = 0" for c in nombres), use_f=True, scalar=True)
     pruebas = pd.DataFrame([
+        {"prueba": f"Wald con errores robustos por director (F, {len(nombres)} gl; {xd['director'].nunique()} directores)",
+         "estadistico": float(wald.statistic), "p_valor": float(wald.pvalue),
+         "lectura": "medias distintas aun reconociendo la dependencia por director" if wald.pvalue < 0.05 else "sin diferencias al reconocer la dependencia"},
         {"prueba": f"ANOVA de una vía (F, gl = {k - 1} y {N - k})", "estadistico": F, "p_valor": pF,
          "lectura": f"eta cuadrado = {eta2:.3f}: el tipo de servicio explica el {eta2 * 100:.0f} % de la variación del log del valor"},
         {"prueba": "Normalidad de los residuos (D'Agostino-Pearson)", "estadistico": norm.statistic, "p_valor": norm.pvalue,
@@ -228,6 +239,7 @@ def paso_anova_valor(h: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         {"prueba": "Kruskal-Wallis (sin suponer normalidad)", "estadistico": kw.statistic, "p_valor": kw.pvalue,
          "lectura": "distribuciones distintas" if kw.pvalue < 0.05 else "sin diferencias"},
     ])
+    pruebas = pd.concat([pruebas.iloc[1:], pruebas.iloc[:1]], ignore_index=True)
     pruebas.attrs.update(eta2=eta2, homocedastico=lev.pvalue >= 0.05, n=N, k=k)
     if lev.pvalue >= 0.05:
         from statsmodels.stats.multicomp import pairwise_tukeyhsd
@@ -580,7 +592,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
         fig = fig_correspondencias(ca)
         figuras.append(carpeta / "3_correspondencias.png"); fig.savefig(figuras[-1]); plt.close(fig)
 
-    tablas = {"portafolio": port, "anova_valor": (anova, comp), "clientes": cli, "concentracion": conc,
+    tablas = {"portafolio": port, "anova_valor": (anova, comp, pd.DataFrame([anova.attrs])), "clientes": cli, "concentracion": conc,
               "entidades_principales": top_ent}
     if ca is not None:
         prueba_t = pd.DataFrame([{"prueba": "Chi-cuadrado de independencia facultad x segmento UNSPSC",
@@ -594,7 +606,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
         tablas["especializacion"] = (prueba_t, espec)
         tablas["correspondencias"] = tabla_correspondencias(ca)
         if grupos is not None:
-            tablas["grupos_facultades"] = grupos
+            tablas["grupos_facultades"] = (grupos, pd.DataFrame([grupos.attrs]))
     tablas["directores_principales"] = top_dir
     lectura = _lectura(d, h, r, port, cli, conc, top_ent, info_ent, info_dir, t, prueba, espec, ca, minimo)
     lectura = _insertar_antes(lectura, "4. CLIENTES", _lectura_anova(anova, comp))

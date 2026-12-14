@@ -129,8 +129,10 @@ Luego, compilar:
 - Localmente: cd documento ; latexmk -pdf main.tex   (requiere TeX Live o MiKTeX con biber)
 - En Overleaf: subir main.tex, referencias.bib y las carpetas generado/ y figuras/; en
   Menu > Settings dejar el compilador pdfLaTeX (Biber se usa solo).
-En el texto, \cifra{clave} escribe una cifra del análisis (p. ej. \cifra{m3_mediana}); si falta,
-aparece [clave] en negrita. generado/ y figuras/ contienen datos institucionales: no se suben a
+En el texto, \cifra{clave} escribe una cifra del análisis (p. ej. \cifra{m3_mediana}); \tabla{clave}
+y \figura{clave} insertan una tabla editada (documento/generado/tab_<clave>.tex) o una figura. Si
+algo falta, aparece en negrita como [RESULTADO PENDIENTE]. El catálogo de tablas, figuras y cifras
+está en extension_unal/latex.py (listas TABLAS y FIGURAS, función cifras). generado/ y figuras/ contienen datos institucionales: no se suben a
 GitHub (están en .gitignore).
 
 

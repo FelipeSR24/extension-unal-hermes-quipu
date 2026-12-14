@@ -819,6 +819,10 @@ Fundamento del plazo:
 import numpy as np
 import pandas as pd
 
+# Salario mínimo mensual legal vigente por año (decretos del Gobierno nacional)
+SMMLV = {2013: 589500, 2014: 616000, 2015: 644350, 2016: 689455, 2017: 737717, 2018: 781242, 2019: 828116,
+         2020: 877803, 2021: 908526, 2022: 1000000, 2023: 1160000, 2024: 1300000, 2025: 1423500, 2026: 1750905}
+
 DIAS_MES = 30                      # como la Matriz de Seguimiento
 LIMITES_MESES = [0, 6, 10, 15, 25]
 CATEGORIAS = ["0. NO VENCIDO", "1. ALERTA BAJA", "2. ALERTA MEDIA", "3. ALERTA MEDIA ALTA",

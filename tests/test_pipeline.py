@@ -133,7 +133,38 @@ def test_m3_corre(nacional, tmp_path):
     # Eventos + censurados = población analizada
     assert pob["Liquidados (evento)"] + pob["No liquidados al corte (censurados)"] == \
         pob["Sin fechas inconsistentes (liquidación antes del fin)"]
-    assert len(r.figuras) == (5 if "cox_snell" in r.tablas["modelo"].attrs else 4)   # + Cox-Snell si es AFT
+    # 3 curvas + factores + diagnóstico log-logístico, y Cox-Snell si el modelo es AFT
+    assert len(r.figuras) == (6 if "cox_snell" in r.tablas["modelo"].attrs else 5)
+    # El RMST a un horizonte nunca supera el horizonte; la diferencia de la referencia es 0
+    rm = r.tablas["rmst"]
+    assert (rm["rmst_dias"] <= rm["horizonte_meses"] * 30 + 1e-9).all()
+    assert (rm.loc[rm["diferencia_ic95"] == "referencia", "diferencia_vs_referencia_dias"] == 0).all()
+
+
+def test_rmst_igual_a_lifelines_y_logrank_estratificado_con_un_estrato():
+    """rmst_km coincide con lifelines; la log-rank estratificada con un solo estrato es la usual."""
+    import numpy as np
+    import pandas as pd
+    from lifelines import KaplanMeierFitter
+    from lifelines.statistics import multivariate_logrank_test
+    from lifelines.utils import restricted_mean_survival_time
+    from extension_unal.m3_supervivencia import logrank_estratificado, rmst_km
+    rng = np.random.default_rng(3)
+    t = np.round(rng.exponential(300, 400)); e = (rng.random(400) < 0.7).astype(int)
+    g = rng.choice(["a", "b", "c"], 400)
+    mu, _ = rmst_km(t, e, 360.0)
+    assert abs(mu - restricted_mean_survival_time(KaplanMeierFitter().fit(t, e), t=360)) < 1e-6
+    df = pd.DataFrame({"dias": t, "evento": e, "g": g, "s": 1})
+    assert abs(logrank_estratificado(df, "g", "s")["chi2"] - multivariate_logrank_test(t, g, e).test_statistic) < 1e-6
+
+
+def test_ic_oe_exacto_es_clopper_pearson_con_probabilidades_iguales():
+    import numpy as np
+    from scipy import stats
+    from extension_unal.estadistica import ic_oe_exacto
+    li, ls = ic_oe_exacto(np.full(80, 0.2), 25)
+    cp = stats.binomtest(25, 80).proportion_ci(method="exact")
+    assert abs(li - cp.low / 0.2) < 1e-6 and abs(ls - cp.high / 0.2) < 1e-6
 
 
 def test_etapa_ciclo_vida():
@@ -184,9 +215,9 @@ def test_m1_corre(nacional, tmp_path):
     t, prueba, _, ca = m1.paso_especializacion(m1.paso_bases(nacional)[1])
     assert abs(ca["inercia"].sum() - prueba["chi2"] / t.values.sum()) < 1e-6
     # ANOVA: el F de la tabla es el de scipy y el eta cuadrado está entre 0 y 1
-    anova, comp = r.tablas["anova_valor"]
+    anova, comp, _ = r.tablas["anova_valor"]
     assert 0 <= anova.attrs["eta2"] <= 1 and len(comp) == anova.attrs["k"] * (anova.attrs["k"] - 1) // 2
-    g = r.tablas["grupos_facultades"]
+    g = r.tablas["grupos_facultades"][0]
     assert set(g["unidad"]) == set(t.index) and g["grupo"].nunique() == g.attrs["k"]
 
 
@@ -215,7 +246,7 @@ def test_m2_corre(nacional, tmp_path):
     from extension_unal import m2_redes as m2
     r = m2.ejecutar(nacional, tmp_path)
     assert len(r.figuras) == 5   # incluye el dendrograma de facultades
-    g = r.tablas["grupos_por_clientes"]
+    g = r.tablas["grupos_por_clientes"][0]
     assert g["grupo"].nunique() == g.attrs["k"] and -1 <= g.attrs["silueta"] <= 1
     frag = r.tablas["fragilidad"]
     # Sin retiros se conserva todo; el retiro dirigido nunca conserva más que el azar en promedio

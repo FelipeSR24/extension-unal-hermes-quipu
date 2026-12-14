@@ -133,9 +133,26 @@ def _louvain(G, peso=None, semilla=SEMILLA):
     return com, nx.community.modularity(G, com, weight=peso)
 
 
+def modularidad_barber(G: nx.Graph, comunidades) -> float:
+    """Modularidad bipartita de Barber (2007), sin pesos:
+    Q_B = (1/m) suma_{i director, j entidad} (A_ij - k_i d_j / m) [i y j en la misma comunidad].
+    A diferencia de la Q de Newman, el modelo nulo solo admite aristas entre los dos tipos de nodo."""
+    m = G.number_of_edges()
+    q = 0.0
+    for c in comunidades:
+        dirs = [n for n in c if n[0] == "D"]
+        ents = [n for n in c if n[0] == "E"]
+        aristas = sum(1 for a, b in G.subgraph(c).edges())
+        q += aristas - sum(G.degree(i) for i in dirs) * sum(G.degree(j) for j in ents) / m
+    return q / m
+
+
 def prueba_modularidad(gc: nx.Graph, repeticiones: int = REPETICIONES_NULO) -> dict:
-    """Q observado (sin pesos) frente a redes aleatorias bipartitas con los mismos grados."""
-    _, q_obs = _louvain(gc)
+    """Modularidad bipartita de Barber (sin pesos) de la partición de Louvain, frente a la misma
+    medida en redes bipartitas aleatorias con los mismos grados (modelo de configuración).
+    Louvain optimiza la Q de Newman; aquí la partición se evalúa con la medida bipartita."""
+    com_obs, _ = _louvain(gc)
+    q_obs = modularidad_barber(gc, com_obs)
     dn, en = _lado(gc, "director"), _lado(gc, "entidad")
     gd, ge = [gc.degree(n) for n in dn], [gc.degree(n) for n in en]
     rng = np.random.default_rng(SEMILLA)
@@ -145,14 +162,16 @@ def prueba_modularidad(gc: nx.Graph, repeticiones: int = REPETICIONES_NULO) -> d
         m = nx.bipartite.configuration_model(a, ge, seed=int(rng.integers(1e9)))
         r = nx.Graph(m)
         r.remove_edges_from(nx.selfloop_edges(r))
-        qs.append(_louvain(r, semilla=int(rng.integers(1e9)))[1])
+        # el modelo de configuración numera 0..len(a)-1 a los directores y el resto a las entidades
+        r = nx.relabel_nodes(r, {i: ("D", i) if i < len(a) else ("E", i) for i in r.nodes})
+        qs.append(modularidad_barber(r, _louvain(r, semilla=int(rng.integers(1e9)))[0]))
     qs = np.array(qs)
     return {"Q_observado": q_obs, "Q_nulo_media": qs.mean(), "Q_nulo_de": qs.std(ddof=1),
             "z": (q_obs - qs.mean()) / qs.std(ddof=1), "p_empirico": (np.sum(qs >= q_obs) + 1) / (len(qs) + 1)}
 
 
 def paso_comunidades(gc: nx.Graph, e: pd.DataFrame) -> tuple[pd.DataFrame, list, float]:
-    com, q = _louvain(gc, peso="proyectos")
+    com, q = _louvain(gc)                  # una sola versión: sin pesos, como la prueba
     # Orden por el valor de los proyectos dentro de cada comunidad (así coinciden tabla y colores)
     com = sorted(com, key=lambda c: -sum(w for a, b, w in gc.subgraph(c).edges(data="valor")))
     valor_total = e["valor_smmlv"].sum()
@@ -314,7 +333,8 @@ def fig_red(gc: nx.Graph, com: list, etiquetas: int = 8):
                                node_color=[color[n] for n in nodos], linewidths=0, alpha=0.85)
     ents = sorted(_lado(gc, "entidad"), key=lambda n: -gc.degree(n, weight="valor"))[:etiquetas]
     for n in ents:
-        txt = n[1] if len(n[1]) <= 32 else n[1][:30] + "…"
+        import textwrap
+        txt = textwrap.fill(n[1], 26)              # nombre completo en varias líneas
         ax.annotate(txt, pos[n], fontsize=6.5, xytext=(4, 4), textcoords="offset points",
                     bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.7))
     ax.set_title("Red director (círculos) - entidad (cuadrados), componente principal\n"
@@ -367,7 +387,8 @@ def fig_facultades(F: nx.Graph, minimo: int = MIN_ENTIDADES_COMUNES):
                            edgecolors=[col[sede[n]] for n in H], linewidths=1, alpha=0.9)
     for n, a in ang.items():
         txt = n.split(" - ", 1)[-1].replace("Facultad de ", "Fac. ").replace("Instituto de ", "Inst. ")
-        txt = txt if len(txt) <= 34 else txt[:32] + "…"
+        import textwrap
+        txt = textwrap.fill(txt, 34)
         grados = np.degrees(a)
         voltear = 90 < grados < 270
         ax.text(1.08 * np.cos(a), 1.08 * np.sin(a), txt + (" (sin enlace)" if aislada[n] else ""), fontsize=6.5,
@@ -421,9 +442,8 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
 
     est += [("Comunidades de Louvain en el componente principal", len(com)),
             (f"Comunidades con {MIN_COMUNIDAD} o más nodos", len(comunidades)),
-            ("Modularidad Q (con pesos = proyectos)", f"{q_pesos:.3f}"),
-            ("Modularidad Q sin pesos: observada", f"{prueba['Q_observado']:.3f}"),
-            (f"Modularidad Q sin pesos: redes al azar ({REPETICIONES_NULO}), media (DE)",
+            ("Modularidad bipartita de Barber (sin pesos): observada", f"{prueba['Q_observado']:.3f}"),
+            (f"Modularidad bipartita de Barber: redes al azar ({REPETICIONES_NULO}), media (DE)",
              f"{prueba['Q_nulo_media']:.3f} ({prueba['Q_nulo_de']:.3f})"),
             ("Prueba frente al modelo nulo: z (p empírico)", f"{prueba['z']:.1f} ({prueba['p_empirico']:.3f})")]
     estructura = pd.DataFrame(est, columns=["medida", "valor"])
@@ -446,7 +466,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
               "comunidades": comunidades.head(20), "facultades_comparten": fac_t, "fragilidad": frag}
     lectura = _lectura(d, h, e, G, estructura, cen, comunidades, prueba, fac_t, frag, F, minimo)
     if grupos is not None:
-        tablas["grupos_por_clientes"] = grupos
+        tablas["grupos_por_clientes"] = (grupos, pd.DataFrame([grupos.attrs]))
         i = lectura.find("6. FRAGILIDAD")
         lectura = lectura[:i] + _lectura_grupos(grupos) + "\n" + lectura[i:]
     return Resultado(tablas, figuras, lectura)
@@ -520,11 +540,11 @@ qué tan frágil es la relación con los clientes?
 
 4. COMUNIDADES (hoja comunidades, figura 1)
 - Louvain agrupa directores y entidades que trabajan más entre sí que con el resto.
-  Modularidad Q = {v['Modularidad Q (con pesos = proyectos)']} (de 0 a 1; Newman y Girvan, 2004, sugieren
-  que más de 0,3 indica estructura, pero en redes poco densas el azar también da Q alto).
-- Prueba frente al azar: en {REPETICIONES_NULO} redes aleatorias con los mismos grados, Q promedio = {prueba['Q_nulo_media']:.3f}.
-  Las redes poco densas tienen Q alto incluso al azar; por eso se compara. La red real tiene
-  Q = {prueba['Q_observado']:.3f} (z = {prueba['z']:.1f}, p = {prueba['p_empirico']:.3f}). {_texto_p(prueba)}
+  La partición se evalúa con la modularidad bipartita de Barber (2007), Q_B = {prueba['Q_observado']:.3f}
+  (sin pesos), que solo admite aristas entre directores y entidades en el modelo nulo.
+- Prueba frente al azar: en {REPETICIONES_NULO} redes bipartitas aleatorias con los mismos grados, Q_B promedio = {prueba['Q_nulo_media']:.3f}.
+  Las redes poco densas tienen modularidad alta incluso al azar; por eso se compara. La red real tiene
+  Q_B = {prueba['Q_observado']:.3f} (z = {prueba['z']:.1f}, p = {prueba['p_empirico']:.3f}). {_texto_p(prueba)}
   {'La estructura de comunidades es real, no producto de cuántas relaciones tiene cada actor.' if prueba['p_empirico'] < 0.05 else 'No hay evidencia de que la estructura sea distinta del azar.'}
 - Comunidades de mayor valor:
 """

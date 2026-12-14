@@ -344,7 +344,32 @@ def paso_seleccion(b: pd.DataFrame) -> tuple[pd.DataFrame, str]:
                       "indice_C_validacion": round(concordance_index(Tv, mediana(m.supervivencia(v)), Ev), 3)})
     t = pd.DataFrame(filas)
     t.attrs["n"] = (len(a), len(v))
-    return t, t.loc[t["indice_C_validacion"].idxmax(), "conjunto_de_variables"]
+    conjunto = t.loc[t["indice_C_validacion"].idxmax(), "conjunto_de_variables"]
+    # Modelo final elegido aquí, con la validación interna y sin mirar la prueba: referencia, AFT
+    # con el conjunto elegido y Cox con el mismo conjunto. Regla: el complejo reemplaza a la
+    # referencia solo si su ventaja de índice C en la validación interna tiene un IC 95 % bootstrap
+    # que excluye 0 (parsimonia; Steyerberg, 2019, cap. 11). La prueba se usa una sola vez, después.
+    mods = {NOMBRE_REF: ajustar(a, Ta, Ea, REFERENCIA, "AFT", "Log-logística", NOMBRE_REF)}
+    aft = ajustar(a, Ta, Ea, conjunto, "AFT")
+    mods[aft.nombre] = aft
+    mods["Cox"] = ajustar(a, Ta, Ea, conjunto, "Cox")
+    rng = np.random.default_rng(SEMILLA)
+    idx = [rng.integers(0, len(Tv), len(Tv)) for _ in range(B_BOOT)]
+    punt = {n: mediana(m.supervivencia(v)) for n, m in mods.items()}
+    boot = {n: np.array([concordance_index(Tv[i], sc[i], Ev[i]) for i in idx]) for n, sc in punt.items()}
+    d_cox = boot["Cox"] - boot[aft.nombre]
+    complejo = "Cox" if np.percentile(d_cox, 2.5) > 0 else aft.nombre
+    d_ref = boot[complejo] - boot[NOMBRE_REF]
+    elegido = complejo if np.percentile(d_ref, 2.5) > 0 else NOMBRE_REF
+    comp = pd.DataFrame([{"modelo": n, "indice_C_validacion_interna": round(concordance_index(Tv, sc, Ev), 3),
+                          "C_IC95": f"{np.percentile(boot[n], 2.5):.3f} a {np.percentile(boot[n], 97.5):.3f}",
+                          "diferencia_vs_referencia": "" if n == NOMBRE_REF else
+                          f"{np.mean(boot[n] - boot[NOMBRE_REF]):+.3f} ({np.percentile(boot[n] - boot[NOMBRE_REF], 2.5):+.3f} a "
+                          f"{np.percentile(boot[n] - boot[NOMBRE_REF], 97.5):+.3f})",
+                          "elegido": "Sí" if n == elegido else ""} for n, sc in punt.items()])
+    t.attrs.update(eleccion=comp, elegido_tipo=("referencia" if elegido == NOMBRE_REF else
+                                                ("Cox" if elegido == "Cox" else "AFT")), complejo=complejo)
+    return t, conjunto
 
 
 @dataclass
@@ -396,7 +421,9 @@ def logistica_momento(entreno: pd.DataFrame, y: np.ndarray, prueba: pd.DataFrame
     return np.asarray(mod.predict(res.params, sm.add_constant(Xp, has_constant="add")))
 
 
-def paso_modelos(b: pd.DataFrame, conjunto: str, corte) -> Evaluacion:
+def paso_modelos(b: pd.DataFrame, conjunto: str, corte, elegido_tipo: str = "referencia") -> Evaluacion:
+    """Reentrena con todo el entrenamiento y evalúa una sola vez en la prueba. El modelo final ya
+    viene elegido por la validación interna (elegido_tipo); la prueba no interviene en la decisión."""
     tr, te = b[~b["prueba"]], b[b["prueba"]]
     Ttr, Etr = censurar(tr, CORTE_ENTRENAMIENTO)
     Tte, Ete = te["dias"].to_numpy(float), te["evento"].to_numpy(int)
@@ -420,14 +447,8 @@ def paso_modelos(b: pd.DataFrame, conjunto: str, corte) -> Evaluacion:
                       f"{c - c_ref:+.3f} ({np.percentile(dif, 2.5):+.3f} a {np.percentile(dif, 97.5):+.3f})"})
     des = pd.DataFrame(filas)
     d_cox = boot["Cox"] - boot[aft.nombre]
-    complejo = "Cox" if np.percentile(d_cox, 2.5) > 0 else aft.nombre
-    # Parsimonia: si el modelo con más variables no ordena los proyectos significativamente mejor que
-    # la referencia (el IC 95 % de la diferencia de índice C incluye 0), se queda la referencia: igual
-    # discriminación con menos parámetros y probabilidades menos extremas (Hastie, Tibshirani y
-    # Friedman, 2009, sec. 7.10; Steyerberg, 2019, cap. 11). Ambos modelos estaban especificados antes
-    # de ver la prueba; la decisión se declara en la lectura.
-    d_ref = boot[complejo] - boot[NOMBRE_REF]
-    elegido = complejo if np.percentile(d_ref, 2.5) > 0 else NOMBRE_REF
+    complejo = "Cox" if elegido_tipo == "Cox" else aft.nombre
+    elegido = {"referencia": NOMBRE_REF, "Cox": "Cox", "AFT": aft.nombre}[elegido_tipo]
     des["elegido"] = np.where(des["modelo"] == elegido, "Sí", "")
     boot["_cox_menos_aft"] = d_cox
     boot["_complejo"] = complejo
@@ -548,6 +569,36 @@ def paso_alertas(d: DatosIntegrados, b: pd.DataFrame, conjunto: str) -> pd.DataF
     t.attrs.update(con_alertas=round((s["al_total"] > 0).mean() * 100, 1), significativa=bool(np.percentile(dif, 2.5) > 0),
                    dif=float(concordance_index(T, oof["Modelo al inicio + alertas"], E) - c0))
     return t
+
+
+def paso_fuga(d: DatosIntegrados, b: pd.DataFrame, ev: Evaluacion) -> pd.DataFrame | None:
+    """Posible fuga de información: la duración y el valor de Hermes son los vigentes, que ya
+    incluyen prórrogas y adiciones (Hermes no guarda las fechas ni el valor originales). Si esa
+    información futura ayudara al modelo, el desempeño sería mejor justo en los proyectos que la
+    tuvieron. Se compara el índice C del modelo final en la prueba entre proyectos con y sin alerta
+    de prórroga o adición durante la ejecución (IC 95 % bootstrap)."""
+    if d.alertas is None:
+        return None
+    te = b[b["prueba"]].reset_index(drop=True)
+    a = d.alertas[d.alertas["tipo_alerta"].isin(TIPOS_ALERTA["prorrogas"] + TIPOS_ALERTA["adiciones"])]
+    a = a.merge(te[["codigo_hermes", "fecha_inicio", "fecha_fin_ejecucion"]], on="codigo_hermes")
+    a = a[(a["fecha_evento"] >= a["fecha_inicio"]) & (a["fecha_evento"] <= a["fecha_fin_ejecucion"])]
+    con = te["codigo_hermes"].isin(a["codigo_hermes"]).to_numpy()
+    T, E = te["dias"].to_numpy(float), te["evento"].to_numpy(int)
+    sc = mediana(ev.S[ev.elegido])
+    rng = np.random.default_rng(SEMILLA)
+    filas = []
+    for nombre, m in (("Con alerta de prórroga o adición", con), ("Sin alerta de prórroga o adición", ~con),
+                      ("Todos los proyectos de prueba", np.ones(len(te), bool))):
+        if m.sum() < 30 or E[m].sum() < 10:
+            filas.append({"grupo": nombre, "proyectos": int(m.sum()), "indice_C": np.nan, "C_IC95": "pocos datos"})
+            continue
+        Tm, Em, Sm = T[m], E[m], sc[m]
+        bs = [concordance_index(Tm[i], Sm[i], Em[i]) for i in (rng.integers(0, len(Tm), len(Tm)) for _ in range(B_BOOT))]
+        filas.append({"grupo": nombre, "proyectos": int(m.sum()), "liquidados": int(Em.sum()),
+                      "indice_C": round(concordance_index(Tm, Sm, Em), 3),
+                      "C_IC95": f"{np.percentile(bs, 2.5):.3f} a {np.percentile(bs, 97.5):.3f}"})
+    return pd.DataFrame(filas)
 
 
 # ----------------------------------------------------------------------------
@@ -691,7 +742,8 @@ def ejecutar(d: DatosIntegrados, carpeta: Path, d_modelo: DatosIntegrados | None
                  "Ejecute el análisis nacional; el modelo nacional puede aplicarse luego a la sede.\n")
         return Resultado({"datos": datos}, [], texto)
     seleccion, conjunto = paso_seleccion(b)
-    ev = paso_modelos(b, conjunto, dm.fecha_corte)
+    ev = paso_modelos(b, conjunto, dm.fecha_corte, seleccion.attrs["elegido_tipo"])
+    fuga = paso_fuga(dm, b, ev)
     imp = paso_importancia(b, ev)
     alertas = paso_alertas(dm, b, conjunto)
     lista, resumen, final = paso_vigentes(dm, b, ev)
@@ -710,10 +762,13 @@ def ejecutar(d: DatosIntegrados, carpeta: Path, d_modelo: DatosIntegrados | None
                         (fig_importancia(imp), "4_importancia.png")):
         figuras.append(carpeta / nombre); fig.savefig(figuras[-1]); plt.close(fig)
 
-    tablas = {"datos": datos, "seleccion_variables": seleccion, "desempeno": ev.desempeno, "momentos": ev.momentos,
+    tablas = {"datos": datos, "seleccion_variables": seleccion, "eleccion_modelo": seleccion.attrs["eleccion"],
+              "desempeno": ev.desempeno, "momentos": ev.momentos,
               "categorias": ev.categorias, "coeficientes": coef, "importancia": imp}
     if alertas is not None:
         tablas["alertas"] = alertas
+    if fuga is not None:
+        tablas["fuga_prorrogas"] = fuga
     if sede_eval is not None and len(sede_eval):
         tablas["desempeno_sede"] = sede_eval
     tablas["pronostico_vigentes"] = (resumen, lista.head(50))
@@ -735,12 +790,12 @@ def _texto_vs_referencia(ev: Evaluacion) -> str:
     if ev.elegido == NOMBRE_REF:
         c = ev.boot["_complejo"]
         dif = ev.boot[c] - ev.boot[NOMBRE_REF]
-        return (f"- {c} no ordena los proyectos mejor que la referencia (diferencia de índice C: IC 95 % de\n"
+        return (f"- En la prueba, {c} tampoco ordena mejor que la referencia (diferencia de índice C: IC 95 % de\n"
                 f"  {np.percentile(dif, 2.5):+.3f} a {np.percentile(dif, 97.5):+.3f}, incluye 0). Por parsimonia, el modelo final es la\n"
                 "  referencia: solo el tipo de proyecto (modalidad, valor y duración). Con igual discriminación usa menos\n"
-                "  parámetros y sus probabilidades son menos extremas (mejor calibración a 6 y 15 meses, sección 5).\n"
-                "  Las variables de contrato mejoraban en la validación interna pero no en la prueba: esa diferencia se\n"
-                "  declara como limitación, porque la decisión final usó la comparación en la prueba.\n")
+                "  parámetros y sus probabilidades son menos extremas.\n"
+                "  La decisión se tomó con la validación interna (dentro del entrenamiento); la prueba se usó una sola\n"
+                "  vez, para medir el desempeño del modelo ya elegido.\n")
     dif = ev.boot[ev.elegido] - ev.boot[NOMBRE_REF]
     if np.percentile(dif, 2.5) > 0:
         return "- El modelo elegido mejora significativamente a la referencia (solo tipo de proyecto).\n"

@@ -40,6 +40,7 @@ from lifelines.utils import median_survival_times  # noqa: E402
 from .estadistica import wilson
 from .m0_datos import DatosIntegrados
 from .base import CORTAS, DIAS_MES, distribucion_km, plazo_dias
+from .base import SMMLV
 
 INICIO_COHORTE = pd.Timestamp("2018-01-01")
 MIN_GRUPO = 100          # grupos más pequeños se agrupan en "Otras"
@@ -96,6 +97,7 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     h["evento"] = ((h["subestado"] == "Liquidado") & h["fecha_liquidacion"].notna()).astype(int)
     h["dias"] = np.where(h["evento"] == 1, (h["fecha_liquidacion"] - fin).dt.days, (corte - fin).dt.days)
     inconsistentes = (h["dias"] < 0).sum()
+    excluidos = h[h["dias"] < 0][["sede", "modalidad", "fecha_fin_ejecucion", "fecha_liquidacion"]].copy()
     h = h[h["dias"] >= 0]
     pasos.append(("Sin fechas inconsistentes (liquidación antes del fin)", len(h)))
     h["plazo_dias"] = plazo_dias(h)
@@ -107,7 +109,9 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     h["unidad"] = h["sede"] if d.sede is None else h["facultad"].fillna("Sin facultad")
     h["unidad"] = _agrupar(h["unidad"], MIN_GRUPO if d.sede is None else 30,
                            "Otras sedes" if d.sede is None else "Otras facultades")
-    v = h["valor_proyecto"].where(h["valor_proyecto"] > 1)
+    # Valor en salarios mínimos del año de inicio, para comparar proyectos de años distintos
+    h["valor_smmlv"] = h["valor_proyecto"].where(h["valor_proyecto"] > 1) / h["fecha_inicio"].dt.year.map(SMMLV)
+    v = h["valor_smmlv"]
     cortes_v = v.quantile([0.25, 0.5, 0.75]).values
     h["valor_g"] = pd.cut(v, [-np.inf, *cortes_v, np.inf],
                           labels=["Q1 (menor valor)", "Q2", "Q3", "Q4 (mayor valor)"]).astype(object).fillna("Sin dato")
@@ -124,6 +128,8 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     pob.loc[len(pob)] = ["Liquidados (evento)", int(h["evento"].sum())]
     pob.loc[len(pob)] = ["No liquidados al corte (censurados)", int((h["evento"] == 0).sum())]
     pob.loc[len(pob)] = ["Excluidos por fechas inconsistentes", int(inconsistentes)]
+    pob.attrs["excluidos"] = excluidos
+    pob.attrs["cortes_valor_smmlv"] = cortes_v
     return h, pob
 
 
@@ -297,6 +303,283 @@ def ajustar_aft(X: pd.DataFrame, mapa: dict):
 
 
 # ----------------------------------------------------------------------------
+# Calidad del evento, exclusiones, RMST, robustez y sensibilidad
+# ----------------------------------------------------------------------------
+
+FECHA_QUIPU = pd.Timestamp("2026-03-11")   # fecha de los archivos de Quipu (nombre del archivo)
+
+
+def paso_evento(df: pd.DataFrame) -> pd.DataFrame:
+    """Concordancia del evento con Quipu, por sede. El evento del análisis es el de Hermes (base
+    principal); Quipu solo sirve para dimensionar la discrepancia. Como Quipu se exportó el
+    11-mar-2026, un proyecto liquidado en Hermes después de esa fecha aún figura ACTIVO en Quipu."""
+    filas = []
+    for sede, g in [("Total", df), *sorted(df.groupby("sede"), key=lambda x: -len(x[1]))]:
+        cen, liq = g[g["evento"] == 0], g[g["evento"] == 1]
+        b = liq[liq["q_estado"] == "ACTIVO"]
+        filas.append({"sede": sede, "censurados": len(cen),
+                      "censurados_liquidados_en_quipu": int((cen["q_estado"] == "LIQUIDADO").sum()),
+                      "liquidados": len(liq), "liquidados_activos_en_quipu": len(b),
+                      "de_ellos_liquidados_despues_del_11_03_2026": int((b["fecha_liquidacion"] > FECHA_QUIPU).sum()),
+                      "sin_registro_en_quipu": int(g["q_estado"].isna().sum())})
+    return pd.DataFrame(filas)
+
+
+def paso_exclusiones(df: pd.DataFrame, pob: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Excluidos por liquidación anterior al fin (sede x modalidad) y proporción de liquidaciones
+    entre 0 y 7 días después del fin por sede, con IC de Wilson. Una proporción alta de
+    liquidaciones casi inmediatas sugiere que el registro se hace a posteriori."""
+    ex = pob.attrs.get("excluidos", pd.DataFrame(columns=["sede", "modalidad"]))
+    mod = ex["modalidad"].fillna("Otra").str.split(" - ").str[0]
+    tab = pd.crosstab(ex["sede"], mod, margins=True, margins_name="Total")
+    tab = tab.reset_index().rename(columns={"sede": "sede"})
+    liq = df[df["evento"] == 1]
+    filas = []
+    for sede, g in [("Total", liq), *sorted(liq.groupby("sede"), key=lambda x: -len(x[1]))]:
+        k = int((g["dias"] <= 7).sum())
+        p, li, ls = wilson(k, len(g))
+        filas.append({"sede": sede, "liquidados": len(g), "liquidados_0_a_7_dias": k,
+                      "porcentaje_IC95": f"{p * 100:.1f} % ({li * 100:.1f} a {ls * 100:.1f})",
+                      "excluidos_por_fechas": int((ex["sede"] == sede).sum()) if sede != "Total" else len(ex)})
+    return tab, pd.DataFrame(filas)
+
+
+def rmst_km(t: np.ndarray, e: np.ndarray, tau: float) -> tuple[float, float]:
+    """RMST = integral de 0 a tau de S(t) (Kaplan-Meier) y la varianza de su estimador por el método
+    de Greenwood: Var = suma_j A_j^2 d_j / [n_j (n_j - d_j)], con A_j = integral de t_j a tau de S
+    (Klein y Moeschberger, 2003, sec. 4.5)."""
+    tiempos = np.unique(t[(e == 1) & (t <= tau)])
+    n = np.array([(t >= u).sum() for u in tiempos], float)
+    d = np.array([((t == u) & (e == 1)).sum() for u in tiempos], float)
+    S = np.cumprod(1 - d / n)
+    bordes = np.r_[0.0, tiempos, tau]
+    escalones = np.r_[1.0, S]                       # S en cada intervalo [bordes_k, bordes_k+1)
+    areas = escalones * np.diff(bordes)
+    mu = float(areas.sum())
+    A = np.cumsum(areas[::-1])[::-1][1:]            # área desde cada t_j hasta tau
+    ok = n > d
+    var = float(np.sum(A[ok] ** 2 * d[ok] / (n[ok] * (n[ok] - d[ok]))))
+    return mu, var
+
+
+def paso_rmst(df: pd.DataFrame, meses=(12, 24)) -> pd.DataFrame:
+    """Tiempo medio restringido sin liquidar (RMST, Royston y Parmar, 2013): área bajo S(t) hasta tau.
+    Se compara cada grupo con la referencia; la varianza de la diferencia es la suma de las
+    varianzas (grupos independientes). Útil cuando las curvas se cruzan y la mediana no resume."""
+    from scipy.stats import norm
+    filas = []
+    for col, nombre in (("modalidad_g", "Modalidad"), ("plazo_g", "Plazo normativo"), ("unidad", "Sede o facultad")):
+        grupos = df[col].value_counts()
+        ref = REFERENCIAS.get(col) if REFERENCIAS.get(col) in grupos.index else grupos.index[0]
+        for m in meses:
+            tau = m * DIAS_MES
+            est = {}
+            for g, sub in df.groupby(col):
+                est[g] = rmst_km(sub["dias"].to_numpy(float), sub["evento"].to_numpy(int), tau)
+            for g, (mu, var) in est.items():
+                fila = {"variable": nombre, "grupo": g, "horizonte_meses": m, "proyectos": int(grupos[g]),
+                        "rmst_dias": mu, "rmst_ic95": f"{mu - 1.96 * var ** .5:.0f} a {mu + 1.96 * var ** .5:.0f}"}
+                if g == ref:
+                    fila.update(diferencia_vs_referencia_dias=0.0, diferencia_ic95="referencia", p_valor=np.nan)
+                else:
+                    dif = mu - est[ref][0]
+                    ee = (var + est[ref][1]) ** .5
+                    fila.update(diferencia_vs_referencia_dias=dif,
+                                diferencia_ic95=f"{dif - 1.96 * ee:.0f} a {dif + 1.96 * ee:.0f}",
+                                p_valor=2 * norm.sf(abs(dif) / ee))
+                filas.append(fila)
+    return pd.DataFrame(filas)
+
+
+def _logrank_componentes(t, e, g, niveles):
+    """O - E y su matriz de varianza de la prueba log-rank (k - 1 grupos libres)."""
+    tiempos = np.unique(t[e == 1])
+    k = len(niveles)
+    U = np.zeros(k); V = np.zeros((k, k))
+    for u in tiempos:
+        riesgo = t >= u
+        n = riesgo.sum(); d = ((t == u) & (e == 1)).sum()
+        if n < 2:
+            continue
+        nj = np.array([(riesgo & (g == lv)).sum() for lv in niveles], float)
+        dj = np.array([((t == u) & (e == 1) & (g == lv)).sum() for lv in niveles], float)
+        U += dj - d * nj / n
+        f = d * (n - d) / (n - 1) / n
+        V += f * (np.diag(nj) - np.outer(nj, nj) / n)
+    return U[:-1], V[:-1, :-1]
+
+
+def logrank_estratificado(df: pd.DataFrame, variable: str, estrato: str) -> dict:
+    """Prueba log-rank estratificada (Klein y Moeschberger, 2003, sec. 7.5): compara los grupos de
+    `variable` dentro de cada estrato y suma los O - E y sus varianzas. Ajusta por el estrato sin
+    suponer riesgos proporcionales entre estratos."""
+    from scipy.stats import chi2
+    niveles = sorted(df[variable].dropna().unique())
+    U = np.zeros(len(niveles) - 1); V = np.zeros((len(niveles) - 1,) * 2)
+    for _, sub in df.groupby(estrato):
+        u, v = _logrank_componentes(sub["dias"].to_numpy(float), sub["evento"].to_numpy(int),
+                                    sub[variable].to_numpy(), niveles)
+        U += u; V += v
+    est = float(U @ np.linalg.pinv(V) @ U)
+    gl = len(niveles) - 1
+    return {"chi2": est, "gl": gl, "p_valor": float(chi2.sf(est, gl))}
+
+
+def paso_logrank_estratificado(df: pd.DataFrame) -> pd.DataFrame:
+    """Log-rank sin estratificar frente a estratificada por modalidad, para cada variable: muestra
+    si una diferencia entre grupos se explica por la composición de modalidades."""
+    filas = []
+    for col, nombre in VARIABLES_LOGRANK.items():
+        if col == "modalidad_g" or df[col].nunique() < 2:
+            continue
+        r = multivariate_logrank_test(df["dias"], df[col], df["evento"])
+        e = logrank_estratificado(df, col, "modalidad_g")
+        filas.append({"variable": nombre, "chi2_sin_estratificar": r.test_statistic, "p_sin_estratificar": r.p_value,
+                      "chi2_estratificada_por_modalidad": e["chi2"], "gl": e["gl"], "p_estratificada": e["p_valor"]})
+    return pd.DataFrame(filas)
+
+
+ESTADOS = {"3. Liquidación - Liquidado": "Liquidado", "2. Ejecución -": "En ejecución", "3. Liquidación -": "En liquidación"}
+
+
+def paso_descriptivo(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Frecuencias de la población de M3 por variable, con liquidados y censurados, y censurados
+    por año de fin y sede (dónde se concentra la información incompleta)."""
+    from .m1_capacidades import tipo_entidad
+    x = df.copy()
+    x["tipo_entidad"] = tipo_entidad(x["orden_entidad"], x["tipologia_ecp"])
+    x["estado"] = x["estado_hermes"].map(ESTADOS).fillna("Otro")
+    x["modalidad_txt"] = x["modalidad"].fillna("Sin dato").str.split(" - ").str[0]
+    variables = [("modalidad_txt", "Modalidad"), ("sede", "Sede"), ("plazo_g", "Plazo registrado"),
+                 ("origen_propuesta", "Origen de la propuesta"), ("tipo_entidad", "Tipo de entidad"),
+                 ("anio_g", "Año de fin de la ejecución"), ("estado", "Estado en Hermes al corte")]
+    filas = []
+    for col, nombre in variables:
+        v = x[col].fillna("Sin dato")
+        orden = sorted(v.unique()) if col == "anio_g" else v.value_counts().index
+        for cat in orden:
+            m = v == cat
+            filas.append({"variable": nombre, "categoria": cat, "proyectos": int(m.sum()),
+                          "%": round(m.mean() * 100, 1), "liquidados": int(x.loc[m, "evento"].sum()),
+                          "censurados": int((x.loc[m, "evento"] == 0).sum())})
+    cen = pd.crosstab(x["anio_g"], x["sede"], values=1 - x["evento"], aggfunc="sum", margins=True,
+                      margins_name="Total").fillna(0).astype(int)
+    return pd.DataFrame(filas), cen.reset_index().rename(columns={"anio_g": "año de fin"})
+
+
+def cruce_modalidad_plazo(df: pd.DataFrame) -> pd.DataFrame:
+    """Tabla cruzada modalidad x plazo: muestra cuánto se superponen (colinealidad)."""
+    t = pd.crosstab(df["modalidad_g"], df["plazo_g"], margins=True, margins_name="Total")
+    return t.reset_index().rename(columns={"modalidad_g": "modalidad"})
+
+
+def robustez_director(df: pd.DataFrame, X: pd.DataFrame, mapa: dict, tmod: pd.DataFrame, tipo: str,
+                      B: int = 200, semilla: int = 2026) -> pd.DataFrame:
+    """Errores estándar que reconocen que los proyectos de un mismo director no son independientes.
+    Cox: estimador sándwich robusto por conglomerado (Lin y Wei, 1989). AFT: bootstrap por
+    conglomerados (se remuestrean directores completos; Cameron y Miller, 2015), IC de percentiles."""
+    from joblib import Parallel, delayed
+    cl = df.loc[X.index, "documento_director"].fillna("sin_director_" + X.index.astype(str).to_series(index=X.index))
+    dist = {"AFT Log-logística": LogLogisticAFTFitter, "AFT Weibull": WeibullAFTFitter,
+            "AFT Log-normal": LogNormalAFTFitter}
+    filas = []
+    # Cox robusto (comparación de HR)
+    Xc = X.copy(); Xc["_cl"] = cl.values
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cr = CoxPHFitter().fit(Xc, duration_col="dias", event_col="evento", cluster_col="_cl")
+        cn = CoxPHFitter().fit(X, duration_col="dias", event_col="evento")
+    for c in cr.summary.index:
+        filas.append({"modelo": "Cox", "variable": mapa[c][0], "categoria": mapa[c][1],
+                      "estimacion": cn.summary.loc[c, "exp(coef)"],
+                      "ic95_modelo": f"{cn.summary.loc[c, 'exp(coef) lower 95%']:.2f} a {cn.summary.loc[c, 'exp(coef) upper 95%']:.2f}",
+                      "ic95_robusto_director": f"{cr.summary.loc[c, 'exp(coef) lower 95%']:.2f} a {cr.summary.loc[c, 'exp(coef) upper 95%']:.2f}",
+                      "p_robusto": cr.summary.loc[c, "p"]})
+    if tipo in dist:
+        clase = dist[tipo]
+        datos = X.copy(); datos["dias"] = datos["dias"] + 1
+        loc = {"AFT Log-logística": "alpha_", "AFT Weibull": "lambda_", "AFT Log-normal": "mu_"}[tipo]
+        grupos = {k: v.to_numpy() for k, v in pd.Series(np.arange(len(datos)), index=cl.values).groupby(level=0)}
+        llaves = np.array(list(grupos))
+        rng = np.random.default_rng(semilla)
+        muestras = [rng.choice(len(llaves), len(llaves), replace=True) for _ in range(B)]
+
+        def una(idx):
+            filas_b = np.concatenate([grupos[llaves[i]] for i in idx])
+            sub = datos.iloc[filas_b]
+            sub = sub.loc[:, (sub.std() > 0) | sub.columns.isin(["dias", "evento"])]
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    m = clase().fit(sub.reset_index(drop=True), duration_col="dias", event_col="evento")
+                return m.params_.loc[loc].drop("Intercept", errors="ignore")
+            except Exception:
+                return None
+        res = Parallel(n_jobs=-1)(delayed(una)(i) for i in muestras)
+        res = pd.DataFrame([r for r in res if r is not None])
+        for _, f in tmod.iterrows():
+            col = next((c for c, (a, b) in mapa.items() if a == f["variable"] and b == f["categoria"]), None)
+            if col is None or col not in res:
+                continue
+            li, ls = np.exp(np.nanpercentile(res[col], [2.5, 97.5]))
+            filas.append({"modelo": tipo, "variable": f["variable"], "categoria": f["categoria"],
+                          "estimacion": f["razon_de_tiempo"],
+                          "ic95_modelo": f"{f['ic95_inf']:.2f} a {f['ic95_sup']:.2f}",
+                          "ic95_robusto_director": f"{li:.2f} a {ls:.2f}",
+                          "p_robusto": np.nan, "replicas_validas": len(res)})
+    return pd.DataFrame(filas)
+
+
+def paso_sin_valor(df: pd.DataFrame, tmod: pd.DataFrame, tipo: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Proyectos sin valor registrado, por modalidad, y el modelo AFT reajustado sin ellos."""
+    sd = df["valor_g"] == "Sin dato"
+    por_mod = (df.assign(sin_valor=sd).groupby("modalidad")
+               .agg(proyectos=("sin_valor", "size"), sin_valor=("sin_valor", "sum")).reset_index())
+    por_mod["%_sin_valor"] = (por_mod["sin_valor"] / por_mod["proyectos"] * 100).round(1)
+    por_mod = por_mod[por_mod["sin_valor"] > 0].sort_values("sin_valor", ascending=False)
+    sub = df[~sd]
+    variables = [v for v in ["modalidad_g", "unidad", "valor_g", "duracion_g", "origen_g", "anio_fin", "plazo_g"]
+                 if sub[v].nunique() > 1]
+    X, mapa = _diseno(sub, variables)
+    t2, _, _, _ = ajustar_aft(X, mapa)
+    comp = tmod[["variable", "categoria", "razon_de_tiempo", "ic95_inf", "ic95_sup"]].merge(
+        t2[["variable", "categoria", "razon_de_tiempo", "ic95_inf", "ic95_sup"]], on=["variable", "categoria"],
+        how="outer", suffixes=("_todos", "_sin_valor_faltante"))
+    return por_mod, comp
+
+
+def fig_loglogistica(df: pd.DataFrame):
+    """Diagnóstico del AFT log-logístico. Si T es log-logística, log[(1-S)/S] es lineal en log t y,
+    con el modelo AFT, las rectas de los grupos son paralelas (Collett, 2015, sec. 6.4). Panel
+    derecho: curva ajustada por grupo frente a Kaplan-Meier."""
+    from lifelines import LogLogisticFitter
+    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})
+    fig, axs = plt.subplots(1, 2, figsize=(10, 4))
+    for nombre, g in sorted(df.groupby("plazo_g"), key=lambda x: -len(x[1])):
+        km = KaplanMeierFitter().fit(g["dias"] + 1, g["evento"])
+        sf = km.survival_function_.iloc[:, 0]
+        sf = sf[(sf > 0.02) & (sf < 0.98)]
+        axs[0].plot(np.log(sf.index), np.log((1 - sf) / sf), lw=1.3, label=nombre)
+        ll = LogLogisticFitter().fit(g["dias"] + 1, g["evento"])
+        t = np.linspace(1, 60 * DIAS_MES, 300)
+        l = axs[1].step(km.survival_function_.index / DIAS_MES, (1 - km.survival_function_.iloc[:, 0]) * 100,
+                        where="post", lw=1.2, label=f"{nombre}: Kaplan-Meier")[0]
+        axs[1].plot(t / DIAS_MES, (1 - ll.survival_function_at_times(t)) * 100, ls="--", color=l.get_color(),
+                    lw=1.2, label=f"{nombre}: log-logística")
+    axs[0].set_xlabel("log(días desde el fin de la ejecución)")
+    axs[0].set_ylabel("log[(1 - S(t)) / S(t)]")
+    axs[0].set_title("Linealidad y paralelismo (log-logística)", fontsize=9)
+    axs[1].set_xlim(0, 60); axs[1].set_ylim(0, 100)
+    axs[1].set_xlabel("Meses desde el fin de la ejecución")
+    axs[1].set_ylabel("% de proyectos liquidados")
+    axs[1].set_title("Ajuste log-logístico frente a Kaplan-Meier", fontsize=9)
+    for a in axs:
+        a.grid(alpha=0.3); a.legend(frameon=False, fontsize=7)
+    fig.tight_layout()
+    return fig
+
+
+# ----------------------------------------------------------------------------
 # Figuras
 # ----------------------------------------------------------------------------
 
@@ -339,7 +622,7 @@ def fig_modelo(tmod: pd.DataFrame, tipo: str):
     plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     col = "HR" if tipo == "Cox" else "razon_de_tiempo"
     t = tmod.iloc[::-1].reset_index(drop=True)
-    fig, ax = plt.subplots(figsize=(9, 0.32 * len(t) + 1.4))
+    fig, ax = plt.subplots(figsize=(9, 0.42 * len(t) + 1.4))
     color = np.where(t["p_valor"] < 0.05, "#1f4e79", "#9e9e9e")
     ax.errorbar(t[col], range(len(t)), xerr=[t[col] - t["ic95_inf"], t["ic95_sup"] - t[col]],
                 fmt="none", ecolor=color, elinewidth=1.2)
@@ -351,7 +634,8 @@ def fig_modelo(tmod: pd.DataFrame, tipo: str):
         b = b.replace("Invitación directa entre dependencias de la Universidad Nacional", "Entre dependencias UNAL")
         b = b.replace(" (menor valor)", "").replace(" (mayor valor)", "")
         txt = f"{a.split(' (')[0]}: {b}" if b else a
-        return txt if len(txt) <= 58 else txt[:56] + "…"
+        import textwrap
+        return textwrap.fill(txt, 52)              # en dos líneas, sin cortar palabras
     ax.set_yticklabels([corto(a, b) for a, b in zip(t["variable"], t["categoria"])], fontsize=7.5)
     ax.set_xscale("log")
     marcas = [0.4, 0.5, 0.7, 1, 1.4, 2, 2.5]
@@ -450,20 +734,22 @@ class ModeloM3:
     supuestos: pd.DataFrame  # prueba de Schoenfeld y, si aplica, AIC de las distribuciones AFT
     cumple_ph: bool
     concordancia: float
+    X: pd.DataFrame | None = None
+    mapa: dict | None = None
 
 
 def paso_modelo(df: pd.DataFrame) -> ModeloM3:
     """Paso 1: Cox y prueba de riesgos proporcionales (Schoenfeld).
     Paso 2: si el supuesto no se cumple, modelo AFT con la distribución de menor AIC."""
-    variables = [v for v in ["modalidad_g", "unidad", "valor_g", "duracion_g", "origen_g", "anio_fin"]
+    variables = [v for v in ["modalidad_g", "unidad", "valor_g", "duracion_g", "origen_g", "anio_fin", "plazo_g"]
                  if df[v].nunique() > 1]
     cph, X, mapa, sup = ajustar_cox(df, variables)
     cumple_ph = bool((sup["cumple_5pct"] == "Sí").all())
     sup = sup.drop(columns="clave").assign(prueba="Riesgos proporcionales (Schoenfeld)")
     if cumple_ph:
-        return ModeloM3(tabla_cox(cph, mapa), "Cox", sup, True, cph.concordance_index_)
+        return ModeloM3(tabla_cox(cph, mapa), "Cox", sup, True, cph.concordance_index_, X, mapa)
     tmod, tipo, aics, conc = ajustar_aft(X, mapa)
-    return ModeloM3(tmod, tipo, pd.concat([sup, aics], ignore_index=True), False, conc)
+    return ModeloM3(tmod, tipo, pd.concat([sup, aics], ignore_index=True), False, conc, X, mapa)
 
 
 def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
@@ -474,8 +760,21 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     lr = logrank(df, VARIABLES_LOGRANK)
     m = paso_modelo(df)
     figuras = _figuras(carpeta, df, m.tabla, m.tipo)
+    figuras.append(_guardar(fig_loglogistica(df), carpeta / "6_diagnostico_loglogistica.png"))
+    excl_mod, rapidas = paso_exclusiones(df, pob)
+    sin_valor, sens_valor = paso_sin_valor(df, m.tabla, m.tipo)
+    mediana_liq = float(df.loc[df["evento"] == 1, "dias"].median())
+    pob.loc[len(pob)] = ["Mediana de días entre los liquidados (sin censura)", mediana_liq]
     tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "semaforo": sem, "logrank": lr,
-              "supuestos": m.supuestos, "modelo": m.tabla}
+              "supuestos": m.supuestos, "modelo": m.tabla,
+              "rmst": paso_rmst(df), "modalidad_x_plazo": cruce_modalidad_plazo(df),
+              "logrank_estratificado": paso_logrank_estratificado(df),
+              "descriptivo": paso_descriptivo(df),
+              "ajuste": pd.DataFrame([{"modelo": m.tipo, "indice_C": m.concordancia,
+                                       "riesgos_proporcionales": "Sí" if m.cumple_ph else "No"}]),
+              "robustez_director": robustez_director(df, m.X, m.mapa, m.tabla, m.tipo),
+              "valor_faltante": sin_valor, "sensibilidad_valor": sens_valor,
+              "evento_quipu": paso_evento(df), "excluidos": excl_mod, "liquidacion_inmediata": rapidas}
     lectura = _lectura(d, pob, curvas, plazo, lr, m.tabla, m.supuestos, m.tipo, m.cumple_ph, m.concordancia, sem)
     return Resultado(tablas, figuras, lectura)
 

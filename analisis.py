@@ -355,6 +355,15 @@ for grupo, titulo in m3.GRAFICOS_KM[1:]:
         plt.show()
 display(m3.logrank(df, m3.VARIABLES_LOGRANK))
 
+# %% M3 · Paso 4b. Tiempo medio restringido y log-rank estratificada
+# M3 · Paso 4b. Tiempo medio restringido y log-rank estratificada
+# Para qué: cuando las curvas se cruzan, el RMST (días promedio sin liquidar a 12 y 24 meses)
+# resume mejor las diferencias; la log-rank estratificada por modalidad dice si una diferencia
+# se explica por la mezcla de modalidades.
+display(m3.paso_rmst(df))
+display(m3.paso_logrank_estratificado(df))
+display(m3.cruce_modalidad_plazo(df))
+
 # %% M3 · Paso 5. Modelo multivariable: Cox y, si no cumple su supuesto, AFT
 # M3 · Paso 5. Modelo multivariable: Cox y, si no cumple su supuesto, AFT
 # Para qué: medir el efecto de cada factor manteniendo los demás constantes.
@@ -370,6 +379,20 @@ print(f"Modelo usado: {modelo.tipo}. Índice de concordancia C = {modelo.concord
 display(modelo.tabla)
 m3.fig_modelo(modelo.tabla, modelo.tipo)
 plt.show()
+
+# %% M3 · Paso 7. Robustez y sensibilidad
+# M3 · Paso 7. Robustez y sensibilidad
+# Para qué: (a) IC que reconocen que los proyectos de un director no son independientes
+# (Cox robusto y bootstrap por director del AFT); (b) el modelo sin los proyectos sin valor;
+# (c) diagnóstico de la log-logística; (d) evento de Hermes frente a Quipu y exclusiones.
+display(m3.robustez_director(df, modelo.X, modelo.mapa, modelo.tabla, modelo.tipo))
+sin_valor, sens_valor = m3.paso_sin_valor(df, modelo.tabla, modelo.tipo)
+display(sin_valor); display(sens_valor)
+m3.fig_loglogistica(df)
+plt.show()
+display(m3.paso_evento(df))
+for t in m3.paso_exclusiones(df, pob):
+    display(t)
 
 # %% M3 · Guardar resultados
 # M3 · Guardar resultados
@@ -469,14 +492,18 @@ display(datos)
 seleccion, conjunto = m5.paso_seleccion(b)
 display(seleccion)
 print("Conjunto elegido:", conjunto)
+display(seleccion.attrs["eleccion"])      # modelo final elegido aquí, sin mirar la prueba
+print("Modelo final:", seleccion.attrs["elegido_tipo"])
 
 # %% M5 · Paso 3. Modelos y desempeño en la prueba
 # M5 · Paso 3. Modelos y desempeño en la prueba
-# Para qué: comparar referencia (solo tipo de proyecto), AFT (distribución por AIC) y Cox con el
-# índice C (IC bootstrap).
-ev = m5.paso_modelos(b, conjunto, dm.fecha_corte)
+# Para qué: medir una sola vez en la prueba el desempeño del modelo ya elegido (índice C con IC
+# bootstrap) y de la referencia; la prueba no cambia la elección. Luego, la posible fuga de
+# información de prórrogas y adiciones.
+ev = m5.paso_modelos(b, conjunto, dm.fecha_corte, seleccion.attrs["elegido_tipo"])
 display(ev.desempeno)
-print("Elegido:", ev.elegido)
+print("Final:", ev.elegido)
+display(m5.paso_fuga(dm, b, ev))
 
 # %% M5 · Paso 4. ¿Acierta el pronóstico? Momentos y categorías del semáforo
 # M5 · Paso 4. ¿Acierta el pronóstico? Momentos y categorías del semáforo
@@ -619,6 +646,17 @@ display(pron.round(1))
 m6.fig_pronostico(sr.y, val, pron)
 plt.show()
 
+# %% M6 · Paso 7. Robustez de la intervención y del pronóstico
+# M6 · Paso 7. Robustez de la intervención y del pronóstico
+# Para qué: (a) efecto de la intervención en todos los candidatos válidos; (b) función de
+# transferencia con decaimiento frente al escalón; (c) origen móvil y Diebold-Mariano frente a
+# Holt-Winters; (d) meses atípicos; (e) intervalos de pronóstico por bootstrap.
+display(m6.paso_candidatos_intervencion(sr, desc, ident))
+tf, tf_info = m6.paso_transferencia(sr, desc, ident); display(tf); print(tf_info)
+porh, dm6 = m6.paso_origen_movil(sr, desc, ident); display(porh); display(dm6)
+ao, ao_diag, ao_info = m6.paso_atipicos(sr, desc, ident, final); display(ao); display(ao_diag); print(ao_info)
+display(m6.pronostico_bootstrap(sr, desc, ident, final).round(1))
+
 # %% M6 · Guardar resultados
 # M6 · Guardar resultados
 # Para qué: escribir el Excel, las figuras y la lectura en outputs/ (los mismos archivos que la
@@ -639,5 +677,5 @@ print(r.lectura)
 
 # %% Exportar al documento
 # Exportar al documento
-latex.exportar(cfg.salidas / f"{d.fecha_corte:%Y%m%d}_{cfg.etiqueta}")
+latex.main([])      # nacional más reciente y, si existe, Manizales para el anexo
 print("Listo: documento/generado y documento/figuras actualizados.")

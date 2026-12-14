@@ -1,155 +1,39 @@
 """Exporta los resultados al documento en LaTeX (carpeta documento/).
 
-Uso (después de python -m extension_unal):
-    python -m extension_unal.latex                   # usa la carpeta de resultados más reciente
-    python -m extension_unal.latex --resultados outputs/20261104_NACIONAL
+Uso (después de python -m extension_unal y python -m extension_unal --sede MANIZALES):
+    python -m extension_unal.latex
+    python -m extension_unal.latex --resultados outputs/20261104_NACIONAL --sede outputs/20261104_MANIZALES
 
-Para qué: que el documento (documento/main.tex) tome las cifras, tablas y figuras del último
-análisis sin copiarlas a mano. Escribe:
-  documento/figuras/<módulo>_<n>_<nombre>.png    figuras a 300 ppp, con nombre claro
-  documento/generado/cifras.tex                   \\cifra{clave}: cifras clave para el texto
-  documento/generado/datos.tex                    proyectos por sistema, diccionario y descriptivo
-  documento/generado/M0.tex ... M6.tex            por módulo: lectura (interpretación), tablas
-                                                  editadas (booktabs, formato colombiano) y figuras
-                                                  con \\label{fig:M3_1}, \\label{tab:M3_curvas}, ...
-main.tex los incluye con \\input. Las carpetas figuras/ y generado/ tienen datos institucionales
-agregados: no se versionan (.gitignore); se suben a Overleaf junto con main.tex y referencias.bib.
-Compila con pdfLaTeX o LuaLaTeX y biber (Overleaf: Menú > Compiler).
+Para qué: que documento/main.tex tome las cifras, tablas y figuras del último análisis sin
+copiarlas a mano. Escribe:
+  documento/generado/cifras.tex       \\cifra{clave}: cada cifra que cita el texto
+  documento/generado/tab_<clave>.tex  una tabla por archivo (encabezados en español con unidades,
+                                      formato colombiano, p < 0,001), con \\label{tab:<clave>}
+  documento/generado/fig_<clave>.tex  una figura por archivo, con \\label{fig:<clave>}
+  documento/figuras/<clave>.png       las figuras a 300 ppp
+main.tex las incluye con \\tabla{clave} y \\figura{clave}. generado/ y figuras/ tienen datos
+institucionales agregados: no se versionan (.gitignore); se suben a Overleaf con main.tex y
+referencias.bib. Compila con pdfLaTeX y Biber.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
+import math
 import shutil
+from dataclasses import dataclass, field
 from pathlib import Path
+import re
+from typing import Callable
 
 import numpy as np
 import pandas as pd
 
-
 RAIZ = Path(__file__).resolve().parents[1]          # carpeta del proyecto
 DESTINO = RAIZ / "documento"
+MODULOS = {"M0": "M0_calidad", "M1": "M1_capacidades", "M2": "M2_redes", "M3": "M3_supervivencia",
+           "M4": "M4_indicadores", "M5": "M5_alerta", "M6": "M6_series"}
 
-# ----------------------------------------------------------------------------
-# Catálogo: qué figura y qué tabla va en cada sección, con su título y su nota
-# ----------------------------------------------------------------------------
-
-MODULOS = [
-    ("M0_calidad", "M0", "Integración y calidad de los datos"),
-    ("M1_capacidades", "M1", "Capacidades: portafolio, clientes y especialización"),
-    ("M2_redes", "M2", "Redes de colaboración entre directores y entidades"),
-    ("M3_supervivencia", "M3", "Tiempo hasta la liquidación (análisis de supervivencia)"),
-    ("M4_indicadores", "M4", "Indicadores por actor ajustados por tipo de proyecto"),
-    ("M5_alerta", "M5", "Alerta temprana: pronóstico del semáforo de liquidación"),
-    ("M6_series", "M6", "Serie de tiempo del valor ejecutado mensual"),
-]
-
-FIGURAS = {
-    "M0_calidad/1_valor_y_duracion.png": ("Distribución del valor y de la duración de los proyectos establecidos",
-        "Histogramas en escala logarítmica: el valor es muy asimétrico, por eso se resume con la mediana."),
-    "M0_calidad/2_tiempo_hasta_liquidar.png": ("Tiempo hasta la liquidación de los proyectos liquidados",
-        "Solo liquidados: subestima el tiempo real porque omite los que siguen abiertos (ver M3)."),
-    "M1_capacidades/1_portafolio.png": ("Portafolio de servicios: participación en proyectos y en valor",
-        "Valor en salarios mínimos del año de inicio (SMMLV)."),
-    "M1_capacidades/2_lorenz.png": ("Curvas de Lorenz del valor entre entidades y entre directores",
-        "Cuanto más se aleja la curva de la diagonal, mayor la concentración (índice de Gini)."),
-    "M1_capacidades/3_correspondencias.png": ("Análisis de correspondencias: facultades y segmentos UNSPSC",
-        "Facultades cercanas a un segmento lo contratan más de lo esperado por su tamaño."),
-    "M2_redes/1_red_director_entidad.png": ("Red bipartita director-entidad y sus comunidades (Louvain)",
-        "Cada color es una comunidad; el tamaño del nodo es su número de relaciones."),
-    "M2_redes/2_grados.png": ("Distribución de grados de directores y entidades",
-        "Cola larga: pocos actores concentran muchas relaciones."),
-    "M2_redes/3_facultades_comparten.png": ("Facultades que comparten entidades contratantes (Jaccard)",
-        "Índice de Jaccard entre los conjuntos de entidades de cada par de facultades."),
-    "M2_redes/5_dendrograma_facultades.png": ("Agrupamiento jerárquico de las facultades por clientes compartidos",
-        "Distancia 1 - Jaccard y enlace promedio; la línea roja marca el corte elegido por silueta."),
-    "M2_redes/4_fragilidad.png": ("Fragilidad: valor que se conserva al retirar directores",
-        "Retiro dirigido (de mayor valor) frente a retiro al azar con su intervalo."),
-    "M3_supervivencia/1_liquidacion_total.png": ("Curva de Kaplan-Meier del tiempo hasta la liquidación",
-        "Proporción liquidada según los días desde el fin de la ejecución; incluye censurados."),
-    "M3_supervivencia/2_liquidacion_modalidad_g.png": ("Tiempo hasta la liquidación por modalidad",
-        "Curvas de Kaplan-Meier; la prueba log-rank compara las modalidades."),
-    "M3_supervivencia/3_liquidacion_unidad.png": ("Tiempo hasta la liquidación por sede o facultad",
-        "Curvas de Kaplan-Meier por unidad."),
-    "M3_supervivencia/4_modelo_factores.png": ("Razones de tiempo del modelo de tiempo de falla acelerado",
-        "TR > 1: el factor alarga el tiempo hasta la liquidación; IC 95 %."),
-    "M3_supervivencia/5_diagnostico_cox_snell.png": ("Diagnóstico del modelo: residuos de Cox-Snell",
-        "Si el modelo ajusta, el riesgo acumulado de los residuos sigue la recta de 45 grados."),
-    "M4_indicadores/1_embudo_sede.png": ("Gráfico de embudo por sede", "Razón observado/esperado con límites exactos del 95 % y 99,8 %."),
-    "M4_indicadores/2_embudo_facultad.png": ("Gráfico de embudo por facultad", "Razón observado/esperado con límites exactos."),
-    "M4_indicadores/3_embudo_director.png": ("Gráfico de embudo por director (código)", "Razón observado/esperado con límites exactos."),
-    "M4_indicadores/4_embudo_entidad.png": ("Gráfico de embudo por entidad contratante", "Razón observado/esperado con límites exactos."),
-    "M5_alerta/1_categorias_pronostico_vs_observado.png": ("Categoría del semáforo al liquidar: pronóstico frente a lo observado",
-        "Proyectos de la muestra de prueba (validación temporal)."),
-    "M5_alerta/2_aciertos_por_momento.png": ("Discriminación y calibración en tres momentos del semáforo",
-        "AUC, Brier y pendiente de calibración en la muestra de prueba."),
-    "M5_alerta/3_factores.png": ("Razones de tiempo del modelo de pronóstico", "TR > 1: tarda más en liquidarse; IC 95 %."),
-    "M5_alerta/4_importancia.png": ("Importancia de las variables por permutación", "Pérdida de índice C al permutar cada variable."),
-    "M6_series/1_serie.png": ("Valor ejecutado mensual en pesos constantes", "Sombreado: aislamiento obligatorio de 2020 (intervención)."),
-    "M6_series/7_media_varianza.png": ("Proporcionalidad entre media y dispersión",
-        "Media y desviación estándar acumuladas en ventanas crecientes, en la serie original y en logaritmos."),
-    "M6_series/8_subseries_por_periodo.png": ("Subseries por mes del año", "Línea roja: media de cada mes."),
-    "M6_series/2_descomposicion.png": ("Descomposición STL de la serie en logaritmos", "Tendencia, estacionalidad y residuo."),
-    "M6_series/3_fac_facp.png": ("Funciones de autocorrelación simple y parcial", "Serie que se modela, hasta el rezago 48."),
-    "M6_series/4_diagnostico_residuos.png": ("Residuos del modelo final", "Serie de residuos, FAC y gráfico cuantil-cuantil normal."),
-    "M6_series/9_validacion_supuestos.png": ("Validación de supuestos de los residuos",
-        "Histograma con curva normal, residuo contra residuo rezagado, carta CUSUMSQ y observado contra ajustado."),
-    "M6_series/5_pronostico.png": ("Validación y pronóstico a 12 meses", "Intervalos de predicción de 80 % y 95 %."),
-    "M6_series/6_valor_por_sede.png": ("Valor ejecutado mensual por sede", "Escala propia por sede."),
-}
-
-# (archivo, hoja, título, nota, filas máximas, columnas o None)
-TABLAS = {
-    "M0": [("M0_calidad.xlsx", "cobertura", "Cobertura del cruce Hermes-Quipu por sede",
-            "Porcentaje con IC 95 % de Wilson.", 15, None),
-           ("M0_calidad.xlsx", "concordancia", "Concordancia de estados entre Hermes y Quipu por sede",
-            "Kappa de Cohen con IC 95 %.", 15, None),
-           ("M0_calidad.xlsx", "discrepancias", "Discrepancias entre sistemas por sede",
-            "Porcentaje con IC 95 %; la última fila es la prueba chi-cuadrado de asociación con la sede.", 15, None)],
-    "M1": [("M1_capacidades.xlsx", "portafolio", "Portafolio de servicios de extensión", "Valor en SMMLV del año de inicio.", 12, None),
-           ("M1_capacidades.xlsx", "anova_valor", "ANOVA del logaritmo del valor por tipo de servicio y validación de supuestos",
-            "Si Levene rechaza varianzas iguales, la decisión se toma con el ANOVA de Welch; Kruskal-Wallis la confirma sin suponer normalidad.",
-            6, ["prueba", "estadistico", "p_valor", "lectura"]),
-           ("M1_capacidades.xlsx", "grupos_facultades", "Grupos de facultades por su perfil de contratos (k-medias)",
-            "Perfiles con la métrica chi-cuadrado; número de grupos por el coeficiente de silueta.", 20,
-            ["unidad", "grupo", "contratos"]),
-           ("M1_capacidades.xlsx", "concentracion", "Concentración del valor (Gini y HHI)",
-            "Gini con IC 95 % por bootstrap; HHI > 1.800 es altamente concentrado (Merger Guidelines de 2023, guía 1).", 6, None)],
-    "M2": [("M2_redes.xlsx", "estructura", "Estructura de la red director-entidad", "", 25, None),
-           ("M2_redes.xlsx", "grupos_por_clientes", "Grupos de facultades por clientes compartidos (jerárquico)",
-            "Distancia 1 - Jaccard, enlace promedio; facultades con al menos 10 entidades.", 25, None),
-           ("M2_redes.xlsx", "fragilidad", "Fragilidad de la red al retirar directores", "Retiro dirigido frente a retiro al azar.", 12, None)],
-    "M3": [("M3_supervivencia.xlsx", "poblacion", "Población del análisis de supervivencia", "", 12, None),
-           ("M3_supervivencia.xlsx", "curvas", "Tiempo hasta la liquidación por grupo (Kaplan-Meier)",
-            "Mediana en días con IC 95 % y proporción liquidada a 6, 12 y 24 meses.", 25, None),
-           ("M3_supervivencia.xlsx", "plazo", "Liquidación dentro del plazo normativo", "IC 95 % de Wilson.", 25, None),
-           ("M3_supervivencia.xlsx", "logrank", "Pruebas log-rank entre grupos", "", 10, None),
-           ("M3_supervivencia.xlsx", "modelo", "Modelo de tiempo de falla acelerado: razones de tiempo", "", 25,
-            ["variable", "categoria", "razon_de_tiempo", "ic95_inf", "ic95_sup", "p_valor"])],
-    "M4": [("M4_indicadores.xlsx", "sedes", "Indicadores por sede ajustados por tipo de proyecto",
-            "O/E con IC 95 %; clasificación con la distribución exacta (Poisson-binomial).", 20,
-            ["indicador", "actor", "proyectos", "observado_IC95", "esperado_%", "O/E_IC95", "clasificacion"])],
-    "M5": [("M5_alerta.xlsx", "seleccion_variables", "Selección de variables (validación interna)", "Índice C.", 8, None),
-           ("M5_alerta.xlsx", "desempeno", "Desempeño en la muestra de prueba", "Índice C con IC 95 % por bootstrap.", 6, None),
-           ("M5_alerta.xlsx", "momentos", "Discriminación y calibración en tres momentos del semáforo", "", 12, None)],
-    "M6": [("M6_series.xlsx", "raiz_unitaria", "Pruebas de raíz unitaria y de estacionariedad",
-            "ADF y Phillips-Perron al 1 % (H0: raíz unitaria); KPSS al 5 % (H0: estacionaria).", 15,
-            ["serie", "prueba", "estadistico", "p_valor", "conclusion"]),
-           ("M6_series.xlsx", "identificacion", "Ruta de identificación Box-Jenkins", "", 6, None),
-           ("M6_series.xlsx", "coeficientes", "Coeficientes del modelo final",
-            "Escala logarítmica; errores estándar robustos.", 25,
-            ["parametro", "estimacion", "error_estandar", "p_valor", "ic95_inf", "ic95_sup"]),
-           ("M6_series.xlsx", "diagnostico", "Validación de supuestos de los residuos", "", 12,
-            ["supuesto", "prueba", "estadistico", "p_valor", "cumple_supuesto"]),
-           ("M6_series.xlsx", "validacion", "Error de pronóstico del último año frente a modelos de referencia", "", 5, None),
-           ("M6_series.xlsx", "pronostico", "Pronóstico de los próximos 12 meses", "Millones de pesos constantes.", 13, None)],
-}
-
-
-# ----------------------------------------------------------------------------
-# Números en formato colombiano
-# ----------------------------------------------------------------------------
 
 def num(x, dec: int | None = None) -> str:
     """Número con punto de miles y coma decimal (24.394; 0,79)."""
@@ -182,127 +66,6 @@ def a_espanol(texto: str) -> str:
         return t
     return _NUM.sub(cambiar, texto)
 
-
-# ----------------------------------------------------------------------------
-# Cifras para los textos del autor
-# ----------------------------------------------------------------------------
-
-def _hoja(carpeta: Path, modulo: str, archivo: str, hoja: str) -> pd.DataFrame | None:
-    ruta = carpeta / modulo / archivo
-    try:
-        return pd.read_excel(ruta, sheet_name=hoja)
-    except Exception:
-        return None
-
-
-def cifras(carpeta: Path) -> dict[str, str]:
-    """Cifras clave del último análisis, para escribir {{clave}} en los textos."""
-    c: dict[str, str] = {"corte": carpeta.name.split("_")[0]}
-    c["corte"] = f"{c['corte'][6:8]}/{c['corte'][4:6]}/{c['corte'][:4]}" if len(c["corte"]) == 8 else c["corte"]
-    ind = _hoja(carpeta, "M0_calidad", "M0_calidad.xlsx", "indicadores_clave")
-    if ind is not None:
-        v = dict(zip(ind.iloc[:, 0].astype(str), ind.iloc[:, 1].astype(str), strict=False))
-        claves = {"n_hermes": "Proyectos en Hermes", "n_establecidos": "... establecidos", "n_formulacion": "... en formulación",
-                  "n_no_vigentes": "... no vigentes", "n_quipu": "Proyectos en Quipu", "n_ambos": "Proyectos en ambos",
-                  "cobertura_quipu": "Quipu de extensión con pareja", "cobertura_hermes": "Hermes establecidos con código",
-                  "kappa": "Kappa de Cohen"}
-        for k, empieza in claves.items():
-            m = next((val for nom, val in v.items() if nom.strip().startswith(empieza.strip(". ")) or nom.strip().startswith(empieza)), None)
-            if m is not None:
-                c[k] = a_espanol(m)
-    pob = _hoja(carpeta, "M3_supervivencia", "M3_supervivencia.xlsx", "poblacion")
-    if pob is not None:
-        p = dict(zip(pob["paso"], pob["proyectos"], strict=False))
-        c["m3_n"] = num(p.get("Sin fechas inconsistentes (liquidación antes del fin)"))
-        c["m3_liquidados"] = num(p.get("Liquidados (evento)"))
-        c["m3_censurados"] = num(p.get("No liquidados al corte (censurados)"))
-    cur = _hoja(carpeta, "M3_supervivencia", "M3_supervivencia.xlsx", "curvas")
-    if cur is not None:
-        t = cur.iloc[0]
-        c["m3_mediana"] = f"{num(t['mediana_dias'])} días (IC 95 %: {t['mediana_ic95']})"
-        c["m3_liq_12m"] = f"{num(t['liquidado_12m_%'], 0)} %"
-        c["m3_liq_24m"] = f"{num(t['liquidado_24m_%'], 0)} %"
-    pl = _hoja(carpeta, "M3_supervivencia", "M3_supervivencia.xlsx", "plazo")
-    if pl is not None:
-        c["cumplimiento"] = a_espanol(str(pl.iloc[0]["a_tiempo_IC95"]))
-        c["n_plazo"] = num(pl.iloc[0]["proyectos_con_plazo_vencido"])
-    res = _hoja(carpeta, "M4_indicadores", "M4_indicadores.xlsx", "resumen")
-    if res is not None and len(res) > 1:
-        c["antes_alerta_alta"] = a_espanol(str(res.iloc[1, 3]))
-    con = _hoja(carpeta, "M1_capacidades", "M1_capacidades.xlsx", "concentracion")
-    if con is not None:
-        c["gini_entidades"] = num(con.iloc[0]["gini"], 2)
-        c["hhi_entidades"] = num(con.iloc[0]["HHI"], 0)
-        c["gini_directores"] = num(con.iloc[1]["gini"], 2)
-    fr = _hoja(carpeta, "M2_redes", "M2_redes.xlsx", "fragilidad")
-    if fr is not None:
-        f10 = fr[fr.iloc[:, 0] == 10]
-        if len(f10):
-            c["fragilidad_10_dirigido"] = f"{num(100 - f10.iloc[0, 2], 1)} %"
-            c["fragilidad_10_azar"] = f"{num(100 - f10.iloc[0, 3], 1)} %"
-    de = _hoja(carpeta, "M5_alerta", "M5_alerta.xlsx", "desempeno")
-    if de is not None:
-        el = de[de["elegido"].astype(str) == "Sí"]
-        el = el.iloc[0] if len(el) else de.iloc[0]
-        c["m5_modelo"] = str(el["modelo"])
-        c["m5_C"] = f"{num(el['indice_C'], 2)} (IC 95 %: {a_espanol(str(el['C_IC95']))})"
-    mo = _hoja(carpeta, "M5_alerta", "M5_alerta.xlsx", "momentos")
-    if mo is not None and de is not None:
-        aft = mo[mo["modelo"] == c.get("m5_modelo")]
-        if len(aft):
-            c["m5_auc"] = " / ".join(num(a, 2) for a in aft["AUC"])
-            c["m5_pendientes"] = " / ".join(num(a, 2) for a in aft["pendiente_calibracion"])
-    prep = _hoja(carpeta, "M6_series", "M6_series.xlsx", "preparacion")
-    if prep is not None:
-        v = dict(zip(prep["elemento"], prep["valor"], strict=False))
-        c["m6_modelo"] = str(v.get("Modelo final", ""))
-        c["m6_periodo"] = str(v.get("Periodo", ""))
-    val = _hoja(carpeta, "M6_series", "M6_series.xlsx", "validacion")
-    if val is not None:
-        c["m6_mape"] = f"{num(val.iloc[0]['MAPE_%'], 1)} %"
-        c["m6_mape_ingenuo"] = f"{num(val.iloc[1]['MAPE_%'], 1)} %"
-        c["m6_mape_hw"] = f"{num(val.iloc[2]['MAPE_%'], 1)} %"
-    co = _hoja(carpeta, "M6_series", "M6_series.xlsx", "coeficientes")
-    if co is not None:
-        pa = co[co["parametro"] == "pandemia (intervención)"]
-        if len(pa):
-            import math
-            b, p = float(pa.iloc[0]["estimacion"]), float(pa.iloc[0]["p_valor"])
-            c["m6_pandemia"] = f"{num((math.exp(b) - 1) * 100, 0)} % (p = {num(p, 3)})"
-    pr = _hoja(carpeta, "M6_series", "M6_series.xlsx", "pronostico")
-    serie = _hoja(carpeta, "M6_series", "M6_series.xlsx", "serie")
-    if pr is not None and serie is not None:
-        c["m6_pronostico_12"] = num(pr["pronostico"].sum(), 0)
-        c["m6_ultimos_12"] = num(serie["valor_constante_millones"].iloc[-12:].sum(), 0)
-    return c
-
-
-
-def _carpeta_reciente(salidas: Path) -> Path:
-    candidatas = sorted([p for p in salidas.glob("*_NACIONAL") if p.is_dir()]) or \
-        sorted([p for p in salidas.glob("*_*") if p.is_dir() and not p.name.startswith(".")])
-    if not candidatas:
-        raise SystemExit(f"No hay resultados en {salidas}. Ejecute antes: python -m extension_unal")
-    return candidatas[-1]
-
-
-def _tabla_df(carpeta: Path, modulo: str, archivo: str, hoja: str, filas: int, columnas) -> pd.DataFrame | None:
-    df = _hoja(carpeta, modulo, archivo, hoja)
-    if df is None:
-        return None
-    vacias = df.index[df.isna().all(axis=1)]
-    if len(vacias):                       # hoja con varias tablas apiladas: solo la primera
-        df = df.loc[: vacias[0] - 1]
-    if columnas:
-        df = df[[c for c in columnas if c in df.columns]]
-    df = df.dropna(how="all").head(filas)
-    return df.dropna(axis=1, how="all")
-
-
-
-# ----------------------------------------------------------------------------
-# LaTeX
-# ----------------------------------------------------------------------------
 
 # Caracteres que LaTeX interpreta y símbolos que pdfLaTeX no trae por defecto
 _ESCAPE = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_",
@@ -361,211 +124,817 @@ def _encabezado(nombre: str, ancho: int) -> str:
     return r"\textbf{\begin{tabular}[b]{@{}l@{}}" + r" \\ ".join(lineas) + r"\end{tabular}}"
 
 
+# ----------------------------------------------------------------------------
+# Lectura de las salidas (hojas de Excel con una o varias tablas apiladas)
+# ----------------------------------------------------------------------------
+
+def _numerica(col: pd.Series) -> pd.Series:
+    try:
+        return pd.to_numeric(col)
+    except (ValueError, TypeError):
+        return col
+
+
+def bloques(carpeta: Path, mod: str, hoja: str) -> list[pd.DataFrame]:
+    """Tablas de una hoja. escribir_excel apila las tablas de una tupla dejando dos filas vacías;
+    cada bloque empieza con su fila de encabezados."""
+    ruta = carpeta / MODULOS[mod] / f"{MODULOS[mod]}.xlsx"
+    try:
+        crudo = pd.read_excel(ruta, sheet_name=hoja, header=None)
+    except Exception:
+        return []
+    vacia = crudo.isna().all(axis=1).to_numpy()
+    salida, ini = [], None
+    for i in range(len(crudo) + 1):
+        fin = i == len(crudo) or vacia[i]
+        if not fin and ini is None:
+            ini = i
+        elif fin and ini is not None:
+            b = crudo.iloc[ini:i]
+            cab = [str(c) if pd.notna(c) else f"c{k}" for k, c in enumerate(b.iloc[0])]
+            df = pd.DataFrame(b.iloc[1:].to_numpy(), columns=cab).dropna(axis=1, how="all")
+            salida.append(df.apply(_numerica))
+            ini = None
+    return salida
+
+
+def hoja(carpeta: Path | None, mod: str, nombre: str, bloque: int = 0) -> pd.DataFrame | None:
+    if carpeta is None:
+        return None
+    b = bloques(carpeta, mod, nombre)
+    return b[bloque] if len(b) > bloque else None
+
+
+# ----------------------------------------------------------------------------
+# Tablas y figuras del documento
+# ----------------------------------------------------------------------------
+
+@dataclass
+class T:
+    clave: str
+    mod: str
+    hoja: str
+    titulo: str
+    nota: str
+    columnas: dict | None = None             # crudo -> encabezado (en ese orden); None = todas
+    bloque: int = 0
+    filtro: Callable | None = None           # df -> df
+    filas: int = 200
+    sede: bool = False                       # True: de la carpeta de la sede (anexo)
+
+
+_PRIN = "Liquidado dentro del plazo normativo (60 días o 6 meses)"
+_SEC = "Liquidado antes de Alerta alta (plazo + 15 meses)"
+
+
+def _no_dentro(df):
+    return df[(df["indicador"] == _PRIN) & (df["clase_con_sobredispersion"] != "Dentro de lo esperado")]
+
+
+def _solo(col, valores):
+    return lambda df: df[df[col].isin(valores)]
+
+
+ACTOR = {"actor": "Actor", "proyectos": "Proyectos", "observado_IC95": "Liquidados a tiempo, % (IC 95 %)",
+         "esperado_%": "Esperado (%)", "O/E_IC95": "O/E (IC 95 % exacto)",
+         "clase_con_sobredispersion": "Clase con sobredispersión", "clase_solo_azar": "Clase solo por azar"}
+DIAG = {"supuesto": "Supuesto", "prueba": "Prueba", "hipotesis_nula": "H0", "estadistico": "Estadístico",
+        "p_valor": "p", "cumple_supuesto": "¿Se cumple?"}
+
+TABLAS: list[T] = [
+    # --- Datos y descriptivo ---------------------------------------------------------------
+    T("poblacion", "M3", "poblacion", "Construcción de la población de análisis (M3, M4 y M5)",
+      "La mediana sin censura usa solo los liquidados; se reporta para contrastarla con Kaplan-Meier.",
+      {"paso": "Paso", "proyectos": "Proyectos"}),
+    T("frecuencias", "M3", "descriptivo", "Distribución de la población por variable, con liquidados y censurados",
+      "Censurado: proyecto no liquidado en Hermes a la fecha de corte.",
+      {"variable": "Variable", "categoria": "Categoría", "proyectos": "Proyectos", "%": "%",
+       "liquidados": "Liquidados", "censurados": "Censurados"}),
+    T("censurados", "M3", "descriptivo", "Proyectos censurados por año de fin de la ejecución y sede",
+      "Los censurados se concentran en los últimos años, como se espera de proyectos que aún están dentro de su plazo.",
+      bloque=1),
+    T("numericas", "M0", "descriptivo", "Variables cuantitativas: tendencia central, dispersión, forma y atípicos",
+      "Atípicos por la regla de Tukey (fuera de Q1 - 1,5 RIC y Q3 + 1,5 RIC). La fila de Kaplan-Meier da cuartiles con censura.",
+      {"variable": "Variable", "unidad": "Unidad", "n": "n", "faltantes": "Faltantes", "media": "Media",
+       "desv_estandar": "DE", "Q1": "Q1", "mediana": "Mediana", "Q3": "Q3", "maximo": "Máximo",
+       "asimetria": "Asimetría", "%_atipicos": "Atípicos (%)"}),
+    T("modalidad_plazo", "M3", "modalidad_x_plazo", "Modalidad según el plazo registrado",
+      "El plazo de 60 días corresponde a proyectos sin entidad contratante; la superposición con la modalidad es parcial.",
+      {"modalidad": "Modalidad", "6 meses (con entidad)": "6 meses (con entidad)",
+       "60 días (sin entidad contratante)": "60 días (sin entidad)", "Total": "Total"}),
+    T("valor_faltante", "M3", "valor_faltante", "Proyectos sin valor registrado, por modalidad",
+      "Se excluyen las modalidades sin faltantes.",
+      {"modalidad": "Modalidad", "proyectos": "Proyectos", "sin_valor": "Sin valor", "%_sin_valor": "Sin valor (%)"}),
+    # --- Calidad (M0) y evento -------------------------------------------------------------
+    T("cobertura", "M0", "cobertura", "Cobertura del cruce entre Hermes y Quipu por sede",
+      "IC de Wilson. Tumaco no tiene archivo de Quipu.",
+      {"sede": "Sede", "proyectos_quipu_extension": "Quipu de extensión",
+       "con_pareja_en_hermes_IC95": "Con pareja en Hermes, % (IC 95 %)",
+       "proyectos_hermes_con_codigo": "Hermes con código Quipu",
+       "encontrados_en_quipu_IC95": "Encontrados en Quipu, % (IC 95 %)"}),
+    T("concordancia", "M0", "concordancia", "Concordancia del estado entre Hermes y Quipu por sede",
+      "Kappa de Cohen del estado liquidado (sí o no) entre los dos sistemas, con IC 95 %.",
+      {"sede": "Sede", "Concordante": "Concordantes", "Pendiente Hermes": "Pendiente en Hermes",
+       "Pendiente Quipu": "Pendiente en Quipu", "No vigente en Hermes": "No vigente en Hermes",
+       "kappa_IC95": "Kappa (IC 95 %)"}),
+    T("evento_quipu", "M3", "evento_quipu", "Concordancia del evento (liquidación) de Hermes con el estado en Quipu",
+      "Quipu se exportó el 11/03/2026 y Hermes el 04/11/2026: un liquidado en Hermes después de marzo puede figurar ACTIVO en Quipu.",
+      {"sede": "Sede", "censurados": "Censurados en Hermes", "censurados_liquidados_en_quipu": "... LIQUIDADOS en Quipu",
+       "liquidados": "Liquidados en Hermes", "liquidados_activos_en_quipu": "... ACTIVOS en Quipu",
+       "de_ellos_liquidados_despues_del_11_03_2026": "... liquidados en Hermes después del 11/03/2026",
+       "sin_registro_en_quipu": "Sin registro en Quipu"}),
+    T("excluidos", "M3", "excluidos", "Proyectos excluidos por fecha de liquidación anterior al fin de la ejecución",
+      "Por sede y modalidad.", None),
+    T("inmediatas", "M3", "liquidacion_inmediata", "Liquidaciones registradas entre 0 y 7 días después del fin de la ejecución",
+      "Porcentaje sobre los liquidados de cada sede, con IC de Wilson.",
+      {"sede": "Sede", "liquidados": "Liquidados", "liquidados_0_a_7_dias": "Entre 0 y 7 días",
+       "porcentaje_IC95": "% (IC 95 %)", "excluidos_por_fechas": "Excluidos por fechas"}),
+    T("auditoria", "M0", "muestra_auditoria", "Muestra de auditoría de expedientes con asignación de Neyman, por sede",
+      "Proporción observada de proyectos con estado inconsistente entre Hermes y Quipu; mínimo dos expedientes por sede.",
+      {"sede": "Sede", "N_proyectos": "Proyectos", "p_observada": "Inconsistentes (proporción)", "n_muestra": "Expedientes a revisar"}),
+    # --- Contexto (M1, M2) -----------------------------------------------------------------
+    T("anova", "M1", "anova_valor", "Diferencias del valor (logaritmo, SMMLV) entre tipos de servicio: pruebas y supuestos",
+      "Análisis observacional. Si Levene rechaza varianzas iguales, la decisión usa Welch; Kruskal-Wallis y la prueba con errores robustos por director la contrastan.",
+      {"prueba": "Prueba", "estadistico": "Estadístico", "p_valor": "p", "lectura": "Lectura"}),
+    T("concentracion", "M1", "concentracion", "Concentración del valor entre entidades y directores",
+      "Gini con IC 95 % por bootstrap. HHI en escala de 0 a 10.000.",
+      {"conjunto": "Conjunto", "cantidad": "Cantidad", "gini": "Gini", "gini_IC95": "Gini IC 95 %", "HHI": "HHI",
+       "participacion_top10_%": "Diez mayores (%)", "%_que_suman_80%": "% que suma el 80 % del valor"}),
+    # --- M3 ---------------------------------------------------------------------------------
+    T("curvas", "M3", "curvas", "Tiempo hasta la liquidación (Kaplan-Meier): total, por modalidad y por sede",
+      "Mediana en días desde el fin de la ejecución; porcentaje liquidado a 6, 12 y 24 meses (meses de 30 días).",
+      {"variable": "Variable", "grupo": "Grupo", "proyectos": "Proyectos", "liquidados": "Liquidados",
+       "mediana_dias": "Mediana (días)", "mediana_ic95": "IC 95 %", "liquidado_6m_%": "6 meses (%)",
+       "liquidado_12m_%": "12 meses (%)", "liquidado_24m_%": "24 meses (%)"}),
+    T("plazo", "M3", "plazo", "Proyectos liquidados dentro del plazo registrado, entre los que ya lo cumplieron",
+      "Plazo registrado en FECHA LIQUIDACION QUIPU. IC de Wilson.",
+      {"variable": "Variable", "grupo": "Grupo", "proyectos_con_plazo_vencido": "Plazo vencido",
+       "liquidados_a_tiempo": "A tiempo", "a_tiempo_IC95": "% a tiempo (IC 95 %)"}),
+    T("semaforo", "M3", "semaforo", "Categoría de la Matriz de Seguimiento en la que se liquidan los proyectos (Kaplan-Meier)",
+      "Porcentaje de proyectos que se liquida en cada categoría, estimado con Kaplan-Meier sobre los meses después del plazo.",
+      {"variable": "Variable", "grupo": "Grupo", "proyectos": "Proyectos", "Dentro del plazo_%": "Dentro del plazo",
+       "Baja_%": "Baja", "Media_%": "Media", "Media alta_%": "Media alta", "Alta_%": "Alta",
+       "Extemporaneidad_%": "Extemporaneidad"}),
+    T("rmst", "M3", "rmst", "Tiempo medio restringido sin liquidar (RMST) a 12 y 24 meses",
+      "RMST: días promedio sin liquidar dentro del horizonte. Diferencia frente a la categoría de referencia con IC 95 % (varianza de Greenwood).",
+      {"variable": "Variable", "grupo": "Grupo", "horizonte_meses": "Horizonte (meses)", "rmst_dias": "RMST (días)",
+       "rmst_ic95": "IC 95 %", "diferencia_vs_referencia_dias": "Diferencia (días)",
+       "diferencia_ic95": "IC 95 % de la diferencia", "p_valor": "p"}),
+    T("logrank", "M3", "logrank_estratificado", "Pruebas log-rank sin estratificar y estratificadas por modalidad",
+      "La versión estratificada compara los grupos dentro de cada modalidad.",
+      {"variable": "Variable", "chi2_sin_estratificar": "chi2 sin estratificar", "p_sin_estratificar": "p",
+       "chi2_estratificada_por_modalidad": "chi2 estratificada", "gl": "gl", "p_estratificada": "p estratificada"}),
+    T("supuestos_m3", "M3", "supuestos", "Supuesto de riesgos proporcionales del modelo de Cox y elección de la distribución AFT",
+      "Schoenfeld: p mínimo entre las categorías de cada variable. AFT: menor AIC; pendiente de Cox-Snell cercana a 1 indica buen ajuste.",
+      {"variable": "Variable o modelo", "prueba": "Prueba", "p_valor_min": "p", "cumple_5pct": "Resultado",
+       "AIC": "AIC", "pendiente_cox_snell": "Pendiente Cox-Snell"}),
+    T("aft", "M3", "_aft", "Modelo AFT log-logístico: razones de tiempo con IC 95 % del modelo y robusto por director",
+      "Razón de tiempo > 1: se tarda más que la referencia. IC robusto: bootstrap de 200 réplicas remuestreando directores.", None),
+    T("sens_valor", "M3", "sensibilidad_valor", "Sensibilidad del modelo AFT a excluir los proyectos sin valor registrado",
+      "Razones de tiempo con todos los proyectos y sin los que no tienen valor.",
+      {"variable": "Variable", "categoria": "Categoría", "razon_de_tiempo_todos": "RT (todos)",
+       "razon_de_tiempo_sin_valor_faltante": "RT (sin faltantes)",
+       "ic95_inf_sin_valor_faltante": "IC inf.", "ic95_sup_sin_valor_faltante": "IC sup."}),
+    # --- M4 ---------------------------------------------------------------------------------
+    T("ajuste_m4", "M4", "modelo_ajuste", "Modelo logístico de ajuste por tipo de proyecto: diagnóstico",
+      "Hosmer-Lemeshow con 10 grupos; diferencia máxima entre lo observado y lo esperado por decil, en puntos porcentuales.",
+      {"indicador": "Indicador", "modelo": "Modelo", "proyectos": "Proyectos", "eventos_por_parametro": "Eventos por parámetro",
+       "AUC": "AUC", "hosmer_lemeshow_p": "p Hosmer-Lemeshow", "max_dif_deciles_puntos": "Dif. máx. por decil",
+       "VIF_maximo": "VIF máximo"}, bloque=1),
+    T("resumen_m4", "M4", "resumen", "Actores evaluados, sobredispersión y clasificación por nivel",
+      "phi: sobredispersión entre actores (1 = solo azar). Las columnas de clases usan los límites ampliados por phi.",
+      {"indicador": "Indicador", "nivel": "Nivel", "evaluados (n >= 10)": "Evaluados (10 o más)",
+       "tasa_global_%": "Tasa global (%)", "sobredispersion_phi": "phi",
+       "fuera de lo esperado solo por azar (sin phi)": "Fuera de lo esperado sin phi",
+       "atipicos aun con sobredispersion": "Fuera de lo esperado con phi"}, bloque=1),
+    T("sedes_m4", "M4", "sedes", "Sedes: liquidación dentro del plazo frente a lo esperado por su tipo de proyectos",
+      "O/E: observados entre esperados; IC exacto por inversión de la prueba Poisson-binomial.", ACTOR,
+      filtro=lambda df: df[df["indicador"] == _PRIN]),
+    T("facultades_m4", "M4", "facultades", "Facultades fuera de lo esperado aun con sobredispersión (indicador principal)",
+      "Solo las facultades con 10 o más proyectos que quedan fuera de los límites ampliados por phi.", ACTOR, filtro=_no_dentro),
+    T("directores_m4", "M4", "directores", "Directores fuera de lo esperado aun con sobredispersión (indicador principal)",
+      "Directores con código; la correspondencia con los nombres es confidencial y no forma parte de este documento.",
+      ACTOR, filtro=_no_dentro),
+    # --- M5 ---------------------------------------------------------------------------------
+    T("seleccion_m5", "M5", "seleccion_variables", "Validación interna: índice C de cada conjunto de variables",
+      "Ajuste con los proyectos que terminaron antes de 2021; validación con los de 2021 y 2022.",
+      {"conjunto_de_variables": "Conjunto de variables", "indice_C_validacion": "Índice C"}),
+    T("eleccion_m5", "M5", "eleccion_modelo", "Elección del modelo final en la validación interna",
+      "Diferencia de índice C frente a la referencia con IC 95 % bootstrap. La muestra de prueba no interviene.",
+      {"modelo": "Modelo", "indice_C_validacion_interna": "Índice C", "C_IC95": "IC 95 %",
+       "diferencia_vs_referencia": "Diferencia frente a la referencia (IC 95 %)", "elegido": "Elegido"}),
+    T("prueba_m5", "M5", "desempeno", "Desempeño en la muestra de prueba (terminados desde 2023), evaluado una sola vez",
+      "Índice C con IC 95 % bootstrap.",
+      {"modelo": "Modelo", "variables": "Variables", "indice_C": "Índice C", "C_IC95": "IC 95 %",
+       "diferencia_vs_referencia": "Diferencia frente a la referencia (IC 95 %)", "elegido": "Final"}),
+    T("momentos_m5", "M5", "momentos", "Discriminación y calibración en tres momentos del semáforo (muestra de prueba)",
+      "Brier: 0 es perfecto. Pendiente de calibración 1 e intercepto 0: bien calibrado.",
+      {"momento": "Momento", "modelo": "Modelo", "proyectos": "Proyectos", "liquidado_observado_%": "Observado (%)",
+       "liquidado_pronosticado_%": "Pronosticado (%)", "AUC": "AUC", "Brier": "Brier",
+       "pendiente_calibracion": "Pendiente", "intercepto_calibracion": "Intercepto"}),
+    T("categorias_m5", "M5", "categorias", "Categorías del semáforo: pronóstico medio frente a lo observado (prueba)",
+      "Observado por Kaplan-Meier.", {"categoria": "Categoría", "pronosticado_%": "Pronosticado (%)",
+                                       "observado_KM_%": "Observado (%)"}),
+    T("fuga_m5", "M5", "fuga_prorrogas", "Índice C del modelo final según la presencia de alertas de prórroga o adición",
+      "Si la duración y el valor vigentes (que incluyen prórrogas y adiciones) filtraran información, el índice C sería mayor en los proyectos con esas alertas.",
+      {"grupo": "Grupo", "proyectos": "Proyectos", "liquidados": "Liquidados", "indice_C": "Índice C", "C_IC95": "IC 95 %"}),
+    T("alertas_m5", "M5", "alertas", "Aporte de las alertas de Hermes (validación cruzada de 5 partes, no temporal)",
+      "Proyectos terminados desde julio de 2022. No es comparable con la muestra de prueba.",
+      {"modelo": "Modelo", "proyectos": "Proyectos", "indice_C": "Índice C", "C_IC95": "IC 95 %",
+       "diferencia_vs_modelo_al_inicio": "Diferencia (IC 95 %)"}),
+    # --- M6 ---------------------------------------------------------------------------------
+    T("preparacion_m6", "M6", "preparacion", "Preparación de la serie del valor contratado en ejecución",
+      "Fuerza de la estacionalidad según Wang, Smith y Hyndman (2006).", {"elemento": "Elemento", "valor": "Valor"}),
+    T("raiz_m6", "M6", "raiz_unitaria", "Pruebas de raíz unitaria y de estacionariedad",
+      "ADF y Phillips-Perron al 1 % (H0: raíz unitaria); KPSS (H0: estacionaria).",
+      {"serie": "Serie", "prueba": "Prueba", "estadistico": "Estadístico", "p_valor": "p", "conclusion": "Conclusión"}),
+    T("candidatos_m6", "M6", "candidatos_intervencion", "Efecto de la intervención en los candidatos válidos",
+      "Candidatos con residuos sin autocorrelación, coeficientes ARMA significativos y raíces fuera del círculo unitario. Efecto en millones de pesos constantes por mes, al nivel medio de la serie.",
+      {"modelo": "Modelo", "AICc_entrenamiento": "AICc", "efecto_%": "Efecto (%)", "efecto_millones_mes": "Efecto (millones/mes)",
+       "efecto_ic95": "IC 95 %", "p_valor": "p", "dentro_de_2_AICc": "A 2 AICc", "elegido": "Elegido"}),
+    T("identificacion_m6", "M6", "identificacion", "Ruta de identificación Box-Jenkins",
+      "Cada paso revisa la diferenciación con las pruebas de raíz unitaria y la cancelación de raíces MA (sobrediferenciación).",
+      {"paso": "Paso", "especificacion": "Especificación", "criterio": "Criterio", "modelo_elegido": "Modelo elegido",
+       "resultado": "Resultado"}),
+    T("coef_m6", "M6", "coeficientes", "Coeficientes del modelo final (errores estándar robustos)",
+      "Variable dependiente: logaritmo del valor mensual. Efectos mensuales frente a enero.",
+      {"parametro": "Parámetro", "estimacion": "Estimación", "error_estandar": "EE", "p_valor": "p",
+       "ic95_inf": "IC inf.", "ic95_sup": "IC sup."}),
+    T("diag_m6", "M6", "diagnostico", "Validación de los supuestos de los residuos del modelo final", "", DIAG),
+    T("transferencia_m6", "M6", "transferencia", "Intervención como escalón (delta = 0) y como función de transferencia con decaimiento",
+      "omega / (1 - delta B) aplicado al indicador abril-agosto de 2020; delta por verosimilitud de perfil. AICc con un parámetro más cuando delta > 0.",
+      {"delta": "delta", "log_verosimilitud": "Log-verosimilitud", "AICc": "AICc", "omega": "omega",
+       "p_valor_omega": "p", "efecto_inicial_%": "Efecto inicial (%)"}),
+    T("validacion_m6", "M6", "validacion", "Error en el año de validación (septiembre de 2025 a agosto de 2026)",
+      "MAE y RMSE en millones de pesos constantes.", {"modelo": "Modelo", "MAE": "MAE", "RMSE": "RMSE", "MAPE_%": "MAPE (%)"}),
+    T("origen_m6", "M6", "origen_movil", "Validación con origen móvil: prueba de Diebold-Mariano frente a Holt-Winters",
+      "24 orígenes con ventana creciente. Estadístico con la corrección de Harvey, Leybourne y Newbold (1997); negativo: menor error del modelo.",
+      {"horizonte_meses": "Horizonte (meses)", "RMSE_modelo": "RMSE modelo", "RMSE_holt_winters": "RMSE Holt-Winters",
+       "estadistico_DM_HLN": "DM", "p_valor": "p"}, bloque=1),
+    T("pronostico_m6", "M6", "_pronostico", "Pronóstico a 12 meses: intervalos del modelo y por bootstrap de residuos",
+      "Millones de pesos constantes. Bootstrap: 1.000 trayectorias con residuos remuestreados.", None),
+    T("sens_m6", "M6", "sensibilidad", "Sensibilidad del pronóstico a una tendencia lineal determinística", "",
+      {"modelo": "Modelo", "AICc": "AICc", "MAPE_validacion_%": "MAPE validación (%)",
+       "pronostico_12_millones": "Pronóstico 12 meses (millones)", "tendencia_anual_%": "Tendencia anual (%)",
+       "p_valor_tendencia": "p"}),
+    # --- Anexo: M1 y M2 ----------------------------------------------------------------------
+    T("portafolio", "M1", "portafolio", "Portafolio de servicios de extensión desde 2018", "Valor en SMMLV del año de inicio.", None),
+    T("comparaciones_m1", "M1", "anova_valor", "Comparaciones múltiples del valor entre tipos de servicio (Games-Howell)",
+      "Razón de medias geométricas; p ajustado.", {"grupo_1": "Grupo 1", "grupo_2": "Grupo 2",
+                                                    "razon_de_medianas_geom": "Razón", "p_ajustado": "p ajustado"}, bloque=1, filas=28),
+    T("comunidades_m2", "M2", "comunidades", "Comunidades de Louvain de mayor valor en la red director-entidad",
+      "Unidad principal: facultad con más proyectos en la comunidad y su porcentaje.",
+      {"comunidad": "Comunidad", "directores": "Directores", "entidades": "Entidades", "%_valor": "Valor (%)",
+       "unidad_principal": "Unidad principal", "unidades_distintas": "Unidades distintas"}, filas=10),
+    T("estructura_m2", "M2", "estructura", "Estructura de la red director-entidad", "", {"medida": "Medida", "valor": "Valor"}),
+    # --- Anexo: Manizales --------------------------------------------------------------------
+    T("curvas_mzl", "M3", "curvas", "Manizales: tiempo hasta la liquidación (Kaplan-Meier)", "Por facultad.",
+      {"variable": "Variable", "grupo": "Grupo", "proyectos": "Proyectos", "mediana_dias": "Mediana (días)",
+       "mediana_ic95": "IC 95 %", "liquidado_12m_%": "12 meses (%)", "liquidado_24m_%": "24 meses (%)"}, sede=True),
+    T("logrank_mzl", "M3", "logrank_estratificado", "Manizales: log-rank sin estratificar y estratificada por modalidad", "",
+      {"variable": "Variable", "chi2_sin_estratificar": "chi2", "p_sin_estratificar": "p",
+       "chi2_estratificada_por_modalidad": "chi2 estratificada", "p_estratificada": "p estratificada"}, sede=True),
+    T("diag_mzl", "M6", "diagnostico", "Manizales: supuestos de los residuos del modelo de la serie", "", DIAG, sede=True),
+    T("atipicos_mzl", "M6", "atipicos", "Manizales: supuestos con indicadores de los meses atípicos", "",
+      DIAG, bloque=1, sede=True),
+    T("candidatos_mzl", "M6", "candidatos_intervencion", "Manizales: efecto de la intervención en los candidatos válidos", "",
+      {"modelo": "Modelo", "AICc_entrenamiento": "AICc", "efecto_%": "Efecto (%)", "efecto_ic95": "IC 95 % (millones)",
+       "p_valor": "p", "elegido": "Elegido"}, sede=True),
+    T("pronostico_mzl", "M6", "_pronostico", "Manizales: pronóstico a 12 meses con intervalos por bootstrap",
+      "Millones de pesos constantes.", None, sede=True),
+]
+
+
+def _tabla_aft(carpeta: Path) -> pd.DataFrame | None:
+    m = hoja(carpeta, "M3", "modelo")
+    r = hoja(carpeta, "M3", "robustez_director")
+    if m is None:
+        return None
+    m = m.copy()
+    m["IC 95 % del modelo"] = [f"{num(a, 2)} a {num(b, 2)}" for a, b in zip(m["ic95_inf"], m["ic95_sup"])]
+    if r is not None:
+        rr = r[r["modelo"] != "Cox"].set_index(["variable", "categoria"])["ic95_robusto_director"]
+        m["IC 95 % robusto por director"] = [rr.get((a, b), "") for a, b in zip(m["variable"], m["categoria"])]
+    m = m.rename(columns={"variable": "Variable", "categoria": "Categoría", "razon_de_tiempo": "Razón de tiempo", "p_valor": "p"})
+    return m[[c for c in ["Variable", "Categoría", "Razón de tiempo", "IC 95 % del modelo", "IC 95 % robusto por director", "p"]
+              if c in m]]
+
+
+def _tabla_pronostico(carpeta: Path) -> pd.DataFrame | None:
+    p = hoja(carpeta, "M6", "pronostico")
+    b = hoja(carpeta, "M6", "pronostico_bootstrap")
+    if p is None:
+        return None
+    t = pd.DataFrame({"Mes": p["periodo"].astype(str), "Pronóstico": p["pronostico"],
+                      "IC 95 % del modelo": [f"{num(a, 0)} a {num(c, 0)}" for a, c in zip(p["li_95"], p["ls_95"])]})
+    if b is not None:
+        t["IC 95 % bootstrap"] = [f"{num(a, 0)} a {num(c, 0)}" for a, c in zip(b["li_95_bootstrap"], b["ls_95_bootstrap"])]
+    return t
+
+
+ESPECIALES = {"_aft": _tabla_aft, "_pronostico": _tabla_pronostico}
+
+
+@dataclass
+class F:
+    clave: str
+    mod: str
+    archivo: str
+    titulo: str
+    nota: str = ""
+    sede: bool = False
+    alto: float = 0.42                      # fracción de la altura del texto
+
+
+FIGURAS: list[F] = [
+    F("m0_valor", "M0", "1_valor_y_duracion.png", "Distribución del valor (logaritmo) y de la duración de la ejecución"),
+    F("m3_total", "M3", "1_liquidacion_total.png", "Liquidación acumulada desde el fin de la ejecución (Kaplan-Meier)",
+      "Bandas: IC 95 %. Líneas punteadas: plazos de 60 y 180 días."),
+    F("m3_modalidad", "M3", "2_liquidacion_modalidad_g.png", "Liquidación acumulada por modalidad"),
+    F("m3_sede", "M3", "3_liquidacion_unidad.png", "Liquidación acumulada por sede"),
+    F("m3_bosque", "M3", "4_modelo_factores.png", "Razones de tiempo del modelo AFT con IC 95 %",
+      "Gris: no significativo al 5 % con el IC del modelo.", alto=0.8),
+    F("m3_coxsnell", "M3", "5_diagnostico_cox_snell.png", "Residuos de Cox-Snell de las tres distribuciones AFT"),
+    F("m3_loglog", "M3", "6_diagnostico_loglogistica.png", "Diagnóstico de la distribución log-logística por plazo"),
+    F("m4_sede", "M4", "1_embudo_sede.png", "Gráfico de embudo por sede (indicador principal)",
+      "La posición de cada sede deja su misma cola exacta Poisson-binomial; color: clase con sobredispersión."),
+    F("m4_facultad", "M4", "2_embudo_facultad.png", "Gráfico de embudo por facultad (indicador principal)"),
+    F("m5_categorias", "M5", "1_categorias_pronostico_vs_observado.png", "Categorías del semáforo: pronóstico frente a observado"),
+    F("m6_serie", "M6", "1_serie.png", "Valor contratado en ejecución por mes, en millones de pesos constantes",
+      "Reparto diario uniforme del valor de cada contrato entre su inicio y su fin; área sombreada: abril a agosto de 2020."),
+    F("m6_descomposicion", "M6", "2_descomposicion.png", "Descomposición STL del logaritmo de la serie"),
+    F("m6_fac", "M6", "3_fac_facp.png", "Funciones de autocorrelación simple y parcial"),
+    F("m6_supuestos", "M6", "9_validacion_supuestos.png", "Validación gráfica de los supuestos de los residuos"),
+    F("m6_pronostico", "M6", "5_pronostico.png", "Validación en el último año y pronóstico a 12 meses",
+      "Millones de pesos constantes; intervalos de predicción de 80 % y 95 %."),
+    F("m1_portafolio", "M1", "1_portafolio.png", "Portafolio: proyectos y valor por tipo de servicio"),
+    F("m2_red", "M2", "1_red_director_entidad.png", "Red bipartita director-entidad y sus comunidades"),
+    F("m3_mzl", "M3", "1_liquidacion_total.png", "Manizales: liquidación acumulada (Kaplan-Meier)", sede=True),
+    F("m6_mzl", "M6", "5_pronostico.png", "Manizales: validación y pronóstico de la serie", sede=True),
+]
+
+
+# ----------------------------------------------------------------------------
+# Cifras que cita el texto (\cifra{clave})
+# ----------------------------------------------------------------------------
+
+def _pct(x, dec=1):
+    return f"{num(float(x), dec)}~\\%"
+
+
+def _p(p):
+    p = float(p)
+    return "$p < 0{,}001$" if p < 0.001 else f"$p = {num(p, 3).replace(',', '{,}')}$"
+
+
+def _ic(a, b, dec=2):
+    return f"{num(float(a), dec)} a {num(float(b), dec)}"
+
+
+def _fila(df, col, valor):
+    s = df[df[col].astype(str) == str(valor)]
+    return s.iloc[0] if len(s) else None
+
+
+def _rt(t, var, cat_empieza):
+    s = t[(t["variable"] == var) & t["categoria"].astype(str).str.startswith(cat_empieza)]
+    return s.iloc[0] if len(s) else None
+
+
+def cifras(carpeta: Path, mzl: Path | None = None) -> dict[str, str]:
+    c: dict[str, str] = {}
+    def poner(k, f):
+        try:
+            v = f()
+            if v is not None:
+                c[k] = v
+        except Exception:
+            pass
+    fc = carpeta.name.split("_")[0]
+    c["corte"] = f"{fc[6:8]}/{fc[4:6]}/{fc[:4]}" if len(fc) == 8 else fc
+    # --- M0
+    ind = hoja(carpeta, "M0", "indicadores_clave")
+    if ind is not None:
+        v = dict(zip(ind.iloc[:, 0].astype(str).str.strip(), ind.iloc[:, 1].astype(str)))
+        def busca(pref):
+            return next((a_espanol(val) for k, val in v.items() if k.strip(". ").startswith(pref)), None)
+        for k, pref in {"n_hermes": "Proyectos en Hermes", "n_establecidos": "establecidos", "n_formulacion": "en formulación",
+                        "n_no_vigentes": "no vigentes", "n_quipu": "Proyectos en Quipu", "n_ambos": "Proyectos en ambos",
+                        "cobertura_quipu": "Quipu de extensión con pareja", "cobertura_hermes": "Hermes establecidos con código",
+                        "kappa": "Kappa de Cohen", "auditoria": "Muestra de auditoría"}.items():
+            poner(k, lambda pref=pref: busca(pref))
+    cob = hoja(carpeta, "M0", "cobertura")
+    if cob is not None:
+        def rango():
+            x = cob[(cob["sede"] != "TOTAL") & (cob["proyectos_quipu_extension"] < 300) & (cob["proyectos_quipu_extension"] > 0)]
+            v = x["con_pareja_en_hermes_IC95"].astype(str).str.extract(r"^([\d.]+)")[0].astype(float)
+            return f"{num(v.min(), 0)}~\\% y {num(v.max(), 0)}~\\%"
+        poner("cobertura_pequenas", rango)
+    # --- M3
+    pob = hoja(carpeta, "M3", "poblacion")
+    if pob is not None:
+        p = dict(zip(pob["paso"], pob["proyectos"]))
+        for k, nombre in {"m3_n": "Sin fechas inconsistentes (liquidación antes del fin)", "m3_liquidados": "Liquidados (evento)",
+                          "m3_censurados": "No liquidados al corte (censurados)", "m3_excluidos": "Excluidos por fechas inconsistentes",
+                          "m3_mediana_liq": "Mediana de días entre los liquidados (sin censura)"}.items():
+            poner(k, lambda nombre=nombre: num(p[nombre], 0))
+    cur = hoja(carpeta, "M3", "curvas")
+    if cur is not None:
+        t = cur.iloc[0]
+        c["m3_mediana"] = num(t["mediana_dias"], 0)
+        c["m3_mediana_ic"] = a_espanol(str(t["mediana_ic95"]))
+        for m in (6, 12, 24):
+            c[f"m3_liq_{m}m"] = _pct(t[f"liquidado_{m}m_%"])
+    pl = hoja(carpeta, "M3", "plazo")
+    if pl is not None:
+        t = pl.iloc[0]
+        txt = str(t["a_tiempo_IC95"])
+        c["cumplimiento"] = a_espanol(txt.split(" (")[0]).replace(" %", "~\\%")
+        c["cumplimiento_ic"] = a_espanol(txt.split("(")[1].rstrip(")"))
+        c["n_plazo"] = num(t["proyectos_con_plazo_vencido"], 0)
+        c["n_a_tiempo"] = num(t["liquidados_a_tiempo"], 0)
+    aj = hoja(carpeta, "M3", "ajuste")
+    if aj is not None:
+        c["m3_C"] = num(aj.iloc[0]["indice_C"], 3)
+    mod = hoja(carpeta, "M3", "modelo")
+    rob = hoja(carpeta, "M3", "robustez_director")
+    if mod is not None:
+        rr = rob[rob["modelo"] != "Cox"] if rob is not None else None
+        for k, (var, cat) in {"sa": ("Modalidad", "Servicios académicos"), "q4": ("Valor del proyecto", "Q4"),
+                              "q3": ("Valor del proyecto", "Q3"), "sindato": ("Valor del proyecto", "Sin dato"),
+                              "palmira": ("Sede o facultad", "PALMIRA"), "manizales": ("Sede o facultad", "MANIZALES"),
+                              "plazo60": ("Plazo normativo", "60 días"), "mas12": ("Duración de la ejecución", "Más de 12"),
+                              "uab": ("Origen de la propuesta", "Iniciativa de la UAB"),
+                              "propia": ("Origen de la propuesta", "Iniciativa propia")}.items():
+            f = _rt(mod, var, cat)
+            if f is None:
+                continue
+            c[f"rt_{k}"] = num(f["razon_de_tiempo"], 2)
+            c[f"rt_{k}_ic"] = _ic(f["ic95_inf"], f["ic95_sup"])
+            if rr is not None:
+                g = _rt(rr, var, cat)
+                if g is not None:
+                    c[f"rt_{k}_icr"] = a_espanol(str(g["ic95_robusto_director"]))
+    rm = hoja(carpeta, "M3", "rmst")
+    if rm is not None:
+        for k, (g, h) in {"rmst_sa_24": ("Servicios académicos", 24), "rmst_sa_12": ("Servicios académicos", 12),
+                          "rmst_60_24": ("60 días (sin entidad contratante)", 24), "rmst_60_12": ("60 días (sin entidad contratante)", 12),
+                          "rmst_palmira_24": ("PALMIRA", 24)}.items():
+            f = rm[(rm["grupo"] == g) & (rm["horizonte_meses"] == h)]
+            if len(f):
+                c[k] = num(f.iloc[0]["diferencia_vs_referencia_dias"], 0)
+                c[k + "_ic"] = a_espanol(str(f.iloc[0]["diferencia_ic95"]))
+    ev = hoja(carpeta, "M3", "evento_quipu")
+    if ev is not None:
+        t = ev.iloc[0]
+        c["ev_cen_liq"] = num(t["censurados_liquidados_en_quipu"], 0)
+        c["ev_liq_act"] = num(t["liquidados_activos_en_quipu"], 0)
+        c["ev_desfase"] = num(t["de_ellos_liquidados_despues_del_11_03_2026"], 0)
+        c["ev_cen_liq_pct"] = _pct(t["censurados_liquidados_en_quipu"] / t["censurados"] * 100)
+    inm = hoja(carpeta, "M3", "liquidacion_inmediata")
+    if inm is not None:
+        for sede, k in (("Total", "inm_total"), ("PALMIRA", "inm_palmira")):
+            f = _fila(inm, "sede", sede)
+            if f is not None:
+                c[k] = a_espanol(str(f["porcentaje_IC95"])).replace(" %", "~\\%")
+        for sede in ("BOGOTA", "MEDELLIN", "PALMIRA"):
+            f = _fila(inm, "sede", sede)
+            if f is not None:
+                c[f"excl_{sede.lower()}"] = num(f["excluidos_por_fechas"], 0)
+        f = _fila(inm, "sede", "PALMIRA")
+        c["palmira_liquidados"] = num(f["liquidados"], 0) if f is not None else ""
+    vf = hoja(carpeta, "M3", "valor_faltante")
+    if vf is not None:
+        c["sin_valor"] = num(vf["sin_valor"].sum(), 0)
+        f = vf[vf["modalidad"].astype(str).str.startswith("Educación Continua")]
+        if len(f):
+            c["sin_valor_ec"] = _pct(f.iloc[0]["%_sin_valor"])
+        f = vf[vf["modalidad"].astype(str).str.startswith("Extensión Solidaria")]
+        if len(f):
+            c["sin_valor_es"] = _pct(f.iloc[0]["%_sin_valor"])
+    lr = hoja(carpeta, "M3", "logrank_estratificado")
+    if lr is not None:
+        f = _fila(lr, "variable", "Origen de la propuesta")
+        if f is not None:
+            c["lr_origen_p"] = _p(f["p_sin_estratificar"]); c["lr_origen_pe"] = _p(f["p_estratificada"])
+    sup = hoja(carpeta, "M3", "supuestos")
+    if sup is not None:
+        s = sup[sup["prueba"].astype(str).str.startswith("Riesgos")]
+        c["ph_no_cumplen"] = num(int((s["cumple_5pct"] == "No").sum()), 0)
+        c["ph_total"] = num(len(s), 0)
+        a = sup[sup["variable"].astype(str).str.startswith("AFT")].sort_values("AIC")
+        if len(a):
+            c["aft_cox_snell"] = num(a.iloc[0]["pendiente_cox_snell"], 3)
+    # --- M1, M2
+    an = hoja(carpeta, "M1", "anova_valor", 2)
+    if an is not None:
+        c["eta2"] = num(an.iloc[0]["eta2"], 3)
+        c["eta2_pct"] = _pct(an.iloc[0]["eta2"] * 100, 0)
+    an0 = hoja(carpeta, "M1", "anova_valor")
+    if an0 is not None:
+        for k, pref in (("welch", "ANOVA de Welch"), ("wald", "Wald"), ("levene", "Varianzas"), ("kw", "Kruskal")):
+            f = an0[an0["prueba"].astype(str).str.startswith(pref)]
+            if len(f):
+                c[f"{k}_p"] = _p(f.iloc[0]["p_valor"])
+    gh = hoja(carpeta, "M1", "anova_valor", 1)
+    if gh is not None:
+        col = gh.columns[-1]
+        c["gh_sig"] = num(int(gh[col].astype(str).isin(["Sí", "True"]).sum()), 0)
+        c["gh_total"] = num(len(gh), 0)
+    con = hoja(carpeta, "M1", "concentracion")
+    if con is not None:
+        c["gini_entidades"] = num(con.iloc[0]["gini"], 2); c["gini_entidades_ic"] = a_espanol(str(con.iloc[0]["gini_IC95"]))
+        c["gini_directores"] = num(con.iloc[1]["gini"], 2)
+        c["top10_entidades"] = _pct(con.iloc[0]["participacion_top10_%"])
+        c["hhi_entidades"] = num(con.iloc[0]["HHI"], 0)
+    km = hoja(carpeta, "M1", "grupos_facultades", 1)
+    if km is not None:
+        c["km_k"] = num(km.iloc[0]["k"], 0); c["km_sil"] = num(km.iloc[0]["silueta"], 2)
+    jq = hoja(carpeta, "M2", "grupos_por_clientes", 1)
+    if jq is not None:
+        c["jer_sil"] = num(jq.iloc[0]["silueta"], 2); c["jaccard"] = num(jq.iloc[0]["jaccard_medio"], 3)
+    es = hoja(carpeta, "M2", "estructura")
+    if es is not None:
+        v = dict(zip(es["medida"].astype(str), es["valor"].astype(str)))
+        def eb(pref):
+            return next((a_espanol(val) for k, val in v.items() if k.startswith(pref)), None)
+        poner("qb_obs", lambda: eb("Modularidad bipartita de Barber (sin pesos)"))
+        poner("qb_nulo", lambda: eb("Modularidad bipartita de Barber: redes"))
+        poner("qb_z", lambda: eb("Prueba frente al modelo nulo"))
+    # --- M4
+    res = hoja(carpeta, "M4", "resumen", 1)
+    if res is not None:
+        r = res[res["indicador"] == _PRIN]
+        for nivel, k in (("Sede", "sede"), ("Facultad", "facultad"), ("Director", "director"), ("Entidad contratante", "entidad")):
+            f = _fila(r, "nivel", nivel)
+            if f is not None:
+                c[f"phi_{k}"] = num(f["sobredispersion_phi"], 2)
+                c[f"fuera_{k}"] = num(f["atipicos aun con sobredispersion"], 0)
+                c[f"fuera_azar_{k}"] = num(f["fuera de lo esperado solo por azar (sin phi)"], 0)
+                c[f"eval_{k}"] = num(f["evaluados (n >= 10)"], 0)
+    dg = hoja(carpeta, "M4", "modelo_ajuste", 1)
+    if dg is not None:
+        f = dg[(dg["indicador"] == _PRIN)].iloc[0]
+        c["m4_auc"] = num(f["AUC"], 3); c["m4_hl_p"] = _p(f["hosmer_lemeshow_p"])
+        c["m4_dif_decil"] = num(f["max_dif_deciles_puntos"], 1)
+    sd = hoja(carpeta, "M4", "sedes")
+    if sd is not None:
+        f = sd[(sd["indicador"] == _PRIN) & (sd["actor"] == "PALMIRA")]
+        if len(f):
+            c["palmira_oe"] = a_espanol(str(f.iloc[0]["O/E_IC95"]))
+            c["palmira_clase"] = str(f.iloc[0]["clase_con_sobredispersion"]).lower()
+        f = sd[(sd["indicador"] == _PRIN) & (sd["actor"] == "BOGOTA")]
+        if len(f):
+            c["bogota_oe"] = a_espanol(str(f.iloc[0]["O/E_IC95"]))
+    # --- M5
+    sel = hoja(carpeta, "M5", "eleccion_modelo")
+    if sel is not None:
+        f = sel[sel["elegido"].astype(str) == "Sí"].iloc[0]
+        ref = sel.iloc[0]
+        c["m5_C_int_ref"] = num(ref["indice_C_validacion_interna"], 3)
+        c["m5_C_int_eleg"] = num(f["indice_C_validacion_interna"], 3)
+        c["m5_dif_int"] = a_espanol(str(f["diferencia_vs_referencia"]))
+        c["m5_tipo"] = "el AFT con tipo de proyecto y contrato" if str(f["modelo"]).startswith("AFT") else str(f["modelo"])
+    de = hoja(carpeta, "M5", "desempeno")
+    if de is not None:
+        f = de[de["elegido"].astype(str) == "Sí"].iloc[0]
+        c["m5_modelo"] = str(f["modelo"]); c["m5_variables"] = str(f["variables"])
+        c["m5_C"] = num(f["indice_C"], 3); c["m5_C_ic"] = a_espanol(str(f["C_IC95"]))
+        c["m5_C_ref"] = num(de.iloc[0]["indice_C"], 3)
+        c["m5_dif_prueba"] = a_espanol(str(f["diferencia_vs_referencia"]))
+    mo = hoja(carpeta, "M5", "momentos")
+    if mo is not None and "m5_modelo" in c:
+        f = mo[mo["modelo"] == c["m5_modelo"]]
+        c["m5_auc"] = " , ".join(num(a, 2) for a in f["AUC"]).replace(" , ", "; ")
+        c["m5_pend"] = "; ".join(num(a, 2) for a in f["pendiente_calibracion"])
+    fu = hoja(carpeta, "M5", "fuga_prorrogas")
+    if fu is not None:
+        c["fuga_con"] = num(fu.iloc[0]["indice_C"], 3); c["fuga_sin"] = num(fu.iloc[1]["indice_C"], 3)
+        c["fuga_con_n"] = num(fu.iloc[0]["proyectos"], 0)
+    al = hoja(carpeta, "M5", "alertas")
+    if al is not None:
+        c["alertas_dif"] = a_espanol(str(al.iloc[1]["diferencia_vs_modelo_al_inicio"]))
+        c["alertas_C"] = num(al.iloc[0]["indice_C"], 3)
+    # --- M6
+    _cifras_m6(c, carpeta, "")
+    if mzl is not None:
+        _cifras_m6(c, mzl, "mzl_")
+        cm = hoja(mzl, "M3", "curvas")
+        if cm is not None:
+            c["mzl_mediana"] = num(cm.iloc[0]["mediana_dias"], 0); c["mzl_mediana_ic"] = a_espanol(str(cm.iloc[0]["mediana_ic95"]))
+            c["mzl_n"] = num(cm.iloc[0]["proyectos"], 0)
+        lm = hoja(mzl, "M3", "logrank_estratificado")
+        if lm is not None:
+            f = _fila(lm, "variable", "Origen de la propuesta")
+            if f is not None:
+                c["mzl_lr_origen_p"] = _p(f["p_sin_estratificar"]); c["mzl_lr_origen_pe"] = _p(f["p_estratificada"])
+        mm = hoja(mzl, "M3", "modelo")
+        if mm is not None:
+            f = mm[mm["variable"] == "Origen de la propuesta"]
+            c["mzl_origen_sig"] = num(int((f["p_valor"] < 0.05).sum()), 0)
+            c["mzl_origen_cats"] = num(len(f), 0)
+    return c
+
+
+def _cifras_m6(c, carpeta, pre):
+    prep = hoja(carpeta, "M6", "preparacion")
+    if prep is not None:
+        v = dict(zip(prep["elemento"], prep["valor"]))
+        c[pre + "m6_modelo"] = str(v.get("Modelo final", "")).replace(" + intervención", "")
+        c[pre + "m6_periodo"] = str(v.get("Periodo", ""))
+        c[pre + "m6_fuerza_est"] = a_espanol(str(v.get("Fuerza de la estacionalidad (STL, 0 a 1)", "")))
+        c[pre + "m6_lambda"] = num(float(v.get("Lambda de Box-Cox (máxima verosimilitud)")), 2)
+        c[pre + "m6_transf"] = str(v.get("Transformación usada", ""))
+    val = hoja(carpeta, "M6", "validacion")
+    if val is not None:
+        c[pre + "m6_mape"] = _pct(val.iloc[0]["MAPE_%"]); c[pre + "m6_mape_ingenuo"] = _pct(val.iloc[1]["MAPE_%"])
+        c[pre + "m6_mape_hw"] = _pct(val.iloc[2]["MAPE_%"])
+    co = hoja(carpeta, "M6", "coeficientes")
+    if co is not None:
+        f = _fila(co, "parametro", "pandemia (intervención)")
+        if f is not None:
+            c[pre + "m6_pandemia_pct"] = num((math.exp(f["estimacion"]) - 1) * 100, 1)
+            c[pre + "m6_pandemia_pct_ic"] = _ic((math.exp(f["ic95_inf"]) - 1) * 100, (math.exp(f["ic95_sup"]) - 1) * 100, 1)
+            c[pre + "m6_pandemia_p"] = _p(f["p_valor"])
+    re_ = hoja(carpeta, "M6", "resumen_efecto")
+    if re_ is not None:
+        f = re_.iloc[0]
+        c[pre + "m6_pandemia_mill"] = num(abs(f["efecto_millones_mes"]), 0)
+        c[pre + "m6_pandemia_mill_ic"] = _ic(abs(f["efecto_ic95_sup"]), abs(f["efecto_ic95_inf"]), 0)
+        c[pre + "m6_pron12"] = num(f["suma_pronostico_12"], 0); c[pre + "m6_ult12"] = num(f["suma_ultimos_12"], 0)
+        c[pre + "m6_cambio"] = num((f["suma_pronostico_12"] / f["suma_ultimos_12"] - 1) * 100, 1)
+        c[pre + "m6_media_ult12"] = num(f["media_ultimos_12"], 0); c[pre + "m6_media_sinpand"] = num(f["media_sin_pandemia"], 0)
+        c[pre + "m6_nivel"] = num(f["nivel_medio_millones"], 0)
+    ci = hoja(carpeta, "M6", "candidatos_intervencion")
+    if ci is not None and len(ci):
+        c[pre + "m6_n_cand"] = num(len(ci), 0)
+        c[pre + "m6_cand_rango"] = _ic(ci["efecto_%"].min(), ci["efecto_%"].max(), 1)
+        c[pre + "m6_cand_sig"] = num(int((ci["p_valor"] < 0.05).sum()), 0)
+        c[pre + "m6_cand_p"] = _ic(ci["p_valor"].min(), ci["p_valor"].max(), 3)
+    tf = hoja(carpeta, "M6", "transferencia", 1)
+    if tf is not None:
+        c[pre + "m6_delta"] = num(tf.iloc[0]["delta"], 1); c[pre + "m6_tf_p"] = _p(tf.iloc[0]["p_lr"])
+    dm = hoja(carpeta, "M6", "origen_movil", 1)
+    if dm is not None:
+        for _, f in dm.iterrows():
+            c[pre + f"m6_dm_p{int(f['horizonte_meses'])}"] = _p(f["p_valor"])
+        c[pre + "m6_origen_ini"] = str(dm.iloc[0].get("primer_origen", "")); c[pre + "m6_origen_fin"] = str(dm.iloc[0].get("ultimo_origen", ""))
+    ph = hoja(carpeta, "M6", "origen_movil")
+    if ph is not None:
+        f = ph[ph["horizonte_meses"] == 12].iloc[0]
+        c[pre + "m6_om_mape12"] = _pct(f["MAPE_modelo_%"]); c[pre + "m6_om_hw12"] = _pct(f["MAPE_holt_winters_%"])
+        f = ph[ph["horizonte_meses"] == 1].iloc[0]
+        c[pre + "m6_om_mape1"] = _pct(f["MAPE_modelo_%"]); c[pre + "m6_om_hw1"] = _pct(f["MAPE_holt_winters_%"])
+    dg = hoja(carpeta, "M6", "diagnostico")
+    if dg is not None:
+        for k, pref in (("lb12", "Ljung-Box, rezago 12"), ("lb24", "Ljung-Box, rezago 24"), ("rachas", "Rachas"),
+                        ("jb", "Jarque-Bera"), ("sw", "Shapiro-Wilk"), ("harvey", "F de Harvey"), ("cusum", "CUSUMSQ"),
+                        ("arch", "ARCH")):
+            f = dg[dg["prueba"].astype(str).str.startswith(pref)]
+            if len(f):
+                c[pre + f"m6_{k}"] = _p(f.iloc[0]["p_valor"])
+    ao = hoja(carpeta, "M6", "atipicos")
+    if ao is not None:
+        c[pre + "m6_ao_meses"] = ", ".join(ao["periodo"].astype(str))
+        c[pre + "m6_ao_n"] = num(len(ao), 0)
+        d2 = hoja(carpeta, "M6", "atipicos", 1)
+        if d2 is not None:
+            for k, pref in (("jb", "Jarque-Bera"), ("sw", "Shapiro-Wilk"), ("harvey", "F de Harvey")):
+                f = d2[d2["prueba"].astype(str).str.startswith(pref)]
+                if len(f):
+                    c[pre + f"m6_ao_{k}"] = _p(f.iloc[0]["p_valor"])
+        i3 = hoja(carpeta, "M6", "atipicos", 2)
+        if i3 is not None:
+            c[pre + "m6_ao_efecto"] = num(i3.iloc[0]["efecto_%"], 1); c[pre + "m6_ao_p"] = _p(i3.iloc[0]["p"])
+    se = hoja(carpeta, "M6", "sensibilidad")
+    if se is not None and len(se) > 1:
+        c[pre + "m6_tend"] = num(se.iloc[1]["tendencia_anual_%"], 1); c[pre + "m6_tend_p"] = _p(se.iloc[1]["p_valor_tendencia"])
+        c[pre + "m6_pron_tend"] = num(se.iloc[1]["pronostico_12_millones"], 0)
+
+
+def _es_p(nombre: str) -> bool:
+    n = str(nombre).strip().lower()
+    return n == "p" or n.startswith("p ") or n.startswith("p-")
+
+
 def tabla_tex(df: pd.DataFrame, titulo: str, nota: str, etiqueta: str, fuente: str) -> str:
     """Tabla con título arriba, nota abajo y salto de página si es larga (xltabular + booktabs).
-    Si las columnas no caben con letra pequeña, se usa una letra menor."""
+    Las columnas de p-valores muestran < 0,001 en vez de 0,000."""
     spec, anchos = _ancho_columnas(df)
     total = sum(anchos) + 2 * len(anchos)
     letra = r"\footnotesize" if total <= 105 else (r"\scriptsize" if total <= 130 else r"\tiny")
     cab = " & ".join(_encabezado(c, a) for c, a in zip(df.columns, anchos, strict=True)) + r" \\"
-    es_p = [("p_valor" in str(c)) or str(c).lower() in {"p", "p valor"} for c in df.columns]
-    def celda(v, p):
-        if p and isinstance(v, (int, float)) and pd.notna(v) and v < 0.001:
-            return r"$<$ 0,001"
+    es_p = [_es_p(c) for c in df.columns]
+
+    def decimales(col: pd.Series) -> int | None:
+        """La misma precisión en toda la columna: 3 decimales si todo es menor que 1; 2 si el
+        máximo es menor que 10; 1 si es menor que 1.000; 0 en otro caso o si son enteros."""
+        x = pd.to_numeric(col, errors="coerce").dropna()
+        if x.empty or (col.dtype == object and x.size < col.notna().sum()):
+            return None
+        if np.allclose(x, np.round(x)):
+            return 0
+        m = x.abs().max()
+        return 3 if m < 1 else (2 if m < 10 else (1 if m < 1000 else 0))
+    decs = [decimales(df[c]) for c in df.columns]
+
+    def celda(v, p, d):
+        if p and isinstance(v, (int, float, np.floating)) and pd.notna(v):
+            return r"$<$ 0,001" if v < 0.001 else num(float(v), 3)
+        if d is not None and isinstance(v, (int, float, np.floating)) and pd.notna(v):
+            return num(float(v), d)
         return _celda(v)
-    filas = "\n".join(" & ".join(celda(v, p) for v, p in zip(fila, es_p, strict=True)) + r" \\"
-                       for fila in df.itertuples(index=False))
+    filas = "\n".join(" & ".join(celda(v, p, d) for v, p, d in zip(fila, es_p, decs, strict=True)) + r" \\"
+                      for fila in df.itertuples(index=False))
+    pie = f"\\textit{{Nota.}} {tex(nota)} " if nota else ""
     return (f"\\begingroup{letra}\\setlength{{\\tabcolsep}}{{4pt}}\n"
             f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}\n"
             f"\\caption{{{tex(titulo)}}}\\label{{{etiqueta}}}\\\\\n\\toprule\n{cab}\n\\midrule\n\\endfirsthead\n"
             f"\\toprule\n{cab}\n\\midrule\n\\endhead\n\\bottomrule\n\\endfoot\n{filas}\n\\end{{xltabular}}\n"
-            f"\\vspace{{-1.5ex}}\\par\\textit{{Nota.}} {tex(nota)} {tex(fuente)}\\par\\endgroup\n\\bigskip\n")
+            f"\\vspace{{-1.5ex}}\\par{pie}\\textit{{Fuente:}} {tex(fuente)}\\par\\endgroup\n\\bigskip\n")
 
 
-def figura_tex(archivo: str, titulo: str, nota: str, etiqueta: str, fuente: str) -> str:
+def figura_tex(archivo: str, titulo: str, nota: str, etiqueta: str, fuente: str, alto: float = 0.42) -> str:
+    pie = f"\\textit{{Nota.}} {tex(nota)} " if nota else ""
     return (f"\\begin{{figure}}[htbp]\n\\centering\n\\caption{{{tex(titulo)}}}\\label{{{etiqueta}}}\n"
-            f"\\includegraphics[width=\\linewidth,height=0.42\\textheight,keepaspectratio]{{figuras/{archivo}}}\n"
-            f"\\par\\footnotesize\\textit{{Nota.}} {tex(nota)} {tex(fuente)}\n\\end{{figure}}\n")
+            f"\\includegraphics[width=\\linewidth,height={alto}\\textheight,keepaspectratio]{{figuras/{archivo}}}\n"
+            f"\\par\\footnotesize{pie}\\textit{{Fuente:}} {tex(fuente)}\n\\end{{figure}}\n")
 
 
-_SIGLAS = {"ANOVA", "UNSPSC", "HHI", "RUP", "IPC", "AFT", "KPSS", "ADF", "STL", "ARIMA", "SARIMA", "AUC",
-           "CUSUMSQ", "ARCH", "AIC", "AICC", "BIC", "DANE", "SMMLV", "O/E", "IC", "MAPE", "Q", "C", "KM",
-           "M0", "M1", "M2", "M3", "M4", "M5", "M6", "PP", "FAC", "FACP", "HERMES", "QUIPU", "UNAL"}
+def _df_tabla(t: T, carpeta: Path) -> pd.DataFrame | None:
+    if t.hoja in ESPECIALES:
+        df = ESPECIALES[t.hoja](carpeta)
+    else:
+        df = hoja(carpeta, t.mod, t.hoja, t.bloque)
+    if df is None or not len(df):
+        return None
+    if t.filtro is not None:
+        df = t.filtro(df)
+    if t.columnas:
+        df = df[[c for c in t.columnas if c in df.columns]].rename(columns=t.columnas)
+    return df.head(t.filas).reset_index(drop=True)
 
 
-def _titulo_oracion(titulo: str) -> str:
-    """Título en mayúsculas a tipo oración, sin tocar siglas ni etiquetas de \\ref."""
-    def palabra(m):
-        w = m.group(0)
-        if w.upper() in _SIGLAS:
-            return {"AICC": "AICc", "HERMES": "Hermes", "QUIPU": "Quipu"}.get(w.upper(), w)
-        return w.lower()
-    partes = re.split(r"(\\ref\{[^}]*\})", titulo)
-    out = "".join(p if p.startswith("\\ref") else re.sub(r"[A-Za-zÁÉÍÓÚÑÜáéíóúñü/0-9]+", palabra, p) for p in partes)
-    i = next((k for k, ch in enumerate(out) if ch.isalpha()), None)
-    return out if i is None else out[:i] + out[i].upper() + out[i + 1:]
+def tabla_diccionario() -> pd.DataFrame:
+    from .m0_datos import tabla_diccionario as dicc
+    d = dicc()
+    return d[["variable", "calculo", "tipo_y_escala", "unidad", "categorias_o_rango"]].rename(columns={
+        "variable": "Variable", "calculo": "Definición", "tipo_y_escala": "Tipo y escala", "unidad": "Unidad",
+        "categorias_o_rango": "Categorías o rango"})
 
 
-def lectura_tex(texto: str, modulo: str) -> str:
-    """La lectura de un módulo en LaTeX: sus secciones como \\paragraph, las viñetas como itemize y
-    las figuras citadas con \\ref (figura 3 -> figura~\\ref{fig:M3_3})."""
-    def ref(m):
-        nums = re.findall(r"\d+", m.group(2))
-        refs = [f"\\ref{{fig:{modulo}_{n}}}" for n in nums]
-        palabra = "figura" if len(refs) == 1 else "figuras"
-        return f"{palabra}~" + (refs[0] if len(refs) == 1 else ", ".join(refs[:-1]) + " y " + refs[-1])
-    # La llave de directores es confidencial: en el documento no se nombra el archivo
-    texto = re.sub(r"La llave código-nombre está en\s+CONFIDENCIAL_\S+ es solo para uso interno y no debe ir en informes\.",
-                   "La llave código-nombre es confidencial y no forma parte de este documento.", texto)
-    salida, bloque, en_lista = [], [], False
-
-    def volcar():
-        nonlocal en_lista
-        if bloque:
-            txt = " ".join(bloque)
-            salida.append(("  \\item " + txt) if en_lista else txt + "\n")
-            bloque.clear()
-
-    for linea in texto.splitlines()[3:]:
-        linea = linea.rstrip()
-        marcadores = []
-
-        def guardar(m):
-            marcadores.append(ref(m))
-            return f"@@REF{len(marcadores) - 1}@@"
-        linea = re.sub(r"\b(figuras?) (\d+(?:, \d+)*(?: y \d+)?)", guardar, linea)
-        linea = tex(linea)
-        for i, r in enumerate(marcadores):
-            linea = linea.replace(f"@@REF{i}@@", r)
-        if not linea.strip():
-            volcar()
-            if en_lista:
-                salida.append("\\end{itemize}\n")
-                en_lista = False
-        elif re.match(r"^\d+[a-z]?\. ", linea) and linea.split(". ", 1)[1][:3].isupper():
-            volcar()
-            if en_lista:
-                salida.append("\\end{itemize}")
-                en_lista = False
-            titulo = linea.split(". ", 1)[1]
-            salida.append(f"\\paragraph{{{_titulo_oracion(titulo)}}}")
-        elif linea.lstrip().startswith("- "):
-            volcar()
-            if not en_lista:
-                salida.append("\\begin{itemize}")
-                en_lista = True
-            bloque.append(linea.strip()[2:])
-        elif linea.startswith(" ") and bloque:
-            bloque.append(linea.strip())
-        else:   # texto corrido: continúa el párrafo, salvo que venga de una lista
-            if en_lista:
-                volcar()
-                salida.append("\\end{itemize}")
-                en_lista = False
-            bloque.append(linea.strip())
-    volcar()
-    if en_lista:
-        salida.append("\\end{itemize}")
-    return "\n".join(salida) + "\n"
-
-
-def exportar(carpeta: Path, destino: Path = DESTINO, sufijo: str = "", modulos: list[str] | None = None,
-             figuras: dict[str, list[str]] | None = None) -> Path:
-    """Escribe en documento/generado/ las cifras, tablas y figuras de una carpeta de resultados.
-    Con sufijo (p. ej. "MZL" para el anexo de Manizales) solo exporta los módulos pedidos, con
-    archivos, figuras y etiquetas propias (M3MZL.tex, fig:M3MZL_1), sin lectura ni cifras."""
-    gen, figs_dir = destino / "generado", destino / "figuras"
-    gen.mkdir(parents=True, exist_ok=True)
-    figs_dir.mkdir(parents=True, exist_ok=True)
-    v = cifras(carpeta)
-    fuente = f"Elaboración propia con datos de Hermes y Quipu, corte {v['corte']}."
-    if sufijo:
-        return _exportar_anexo(carpeta, gen, figs_dir, sufijo, modulos or [], figuras or {}, fuente)
-
-    # Cifras para el texto: \cifra{clave}
-    lineas = ["% Generado por python -m extension_unal.latex: no editar a mano.",
-              r"\providecommand{\cifra}[1]{\ifcsname cifra@#1\endcsname\csname cifra@#1\endcsname"
-              r"\else\textbf{[#1]}\fi}"]
-    lineas += [f"\\expandafter\\def\\csname cifra@{k}\\endcsname{{{tex(val)}}}" for k, val in v.items()]
-    (gen / "cifras.tex").write_text("\n".join(lineas) + "\n", encoding="utf-8")
-
-    # Datos, diccionario y descriptivo (sección 8.1 a 8.3)
-    partes = []
-    for hoja, titulo, nota, etiqueta, cols, filas in [
-            ("indicadores_clave", "Proyectos por sistema de información y etapa", "", "tab:datos", None, 20),
-            ("diccionario_variables", "Diccionario de variables de análisis",
-             "Tipo y escala de medición, unidad y categorías de cada variable.", "tab:diccionario",
-             ["variable", "calculo", "tipo_y_escala", "unidad", "categorias_o_rango"], 60),
-            ("descriptivo", "Estadísticas descriptivas de las variables cuantitativas",
-             "Atípicos por la regla de Tukey.", "tab:descriptivo",
-             ["variable", "n", "%_faltantes", "media", "desv_estandar", "Q1", "mediana", "Q3", "asimetria", "%_atipicos"], 12)]:
-        df = _tabla_df(carpeta, "M0_calidad", "M0_calidad.xlsx", hoja, filas, cols)
-        if df is not None:
-            partes.append(tabla_tex(df, titulo, nota, etiqueta, fuente))
-    for n, clave in ((1, "M0_calidad/1_valor_y_duracion.png"), (2, "M0_calidad/2_tiempo_hasta_liquidar.png")):
-        if (carpeta / clave).exists():
-            nombre = f"M0_{Path(clave).name}"
-            shutil.copy(carpeta / clave, figs_dir / nombre)
-            partes.append(figura_tex(nombre, *FIGURAS[clave], f"fig:M0_{n}", fuente))
-    (gen / "datos.tex").write_text("\n".join(partes), encoding="utf-8")
-
-    # Un archivo por módulo
-    for modulo, codigo, _ in MODULOS:
-        dir_mod = carpeta / modulo
-        if not dir_mod.exists():
+def exportar(carpeta: Path, mzl: Path | None = None, destino: Path = DESTINO) -> Path:
+    gen, figs = destino / "generado", destino / "figuras"
+    for d in (gen, figs):
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+    c = cifras(carpeta, mzl)
+    def valor(v: str) -> str:            # ya en LaTeX si trae \\ o $; si no, se escapa
+        return v if ("\\" in v or "$" in v) else tex(v)
+    lineas = [f"\\expandafter\\def\\csname cifra@{k}\\endcsname{{{valor(v)}}}" for k, v in c.items()]
+    (gen / "cifras.tex").write_text("% Generado por python -m extension_unal.latex: no editar a mano\n"
+                                    + "\n".join(lineas) + "\n", encoding="utf-8")
+    fuente = f"elaboración propia con datos de Hermes y Quipu, corte {c['corte']}."
+    for t in TABLAS:
+        base = mzl if t.sede else carpeta
+        if base is None:
             continue
-        partes = []
-        lect = next(dir_mod.glob("*lectura*.txt"), None)
-        if lect:
-            partes.append(lectura_tex(lect.read_text(encoding="utf-8"), codigo))
-        for archivo, hoja, titulo, nota, filas, cols in TABLAS.get(codigo, []):
-            df = _tabla_df(carpeta, modulo, archivo, hoja, filas, cols)
-            if df is not None and len(df):
-                partes.append(tabla_tex(df, titulo, nota, f"tab:{codigo}_{hoja}", fuente))
-        if codigo != "M0":
-            for f in sorted(dir_mod.glob("*.png"), key=lambda p: int(p.name.split("_")[0])):
-                nombre = f"{codigo}_{f.name}"
-                shutil.copy(f, figs_dir / nombre)
-                titulo, nota = FIGURAS.get(f"{modulo}/{f.name}", (f.stem.split("_", 1)[1].replace("_", " ").capitalize(), ""))
-                partes.append(figura_tex(nombre, titulo, nota, f"fig:{codigo}_{f.name.split('_')[0]}", fuente))
-        (gen / f"{codigo}.tex").write_text("\n".join(partes), encoding="utf-8")
+        df = _df_tabla(t, base)
+        if df is not None:
+            (gen / f"tab_{t.clave}.tex").write_text(tabla_tex(df, t.titulo, t.nota, f"tab:{t.clave}", fuente), encoding="utf-8")
+    (gen / "tab_diccionario.tex").write_text(tabla_tex(
+        tabla_diccionario(), "Diccionario de las variables de análisis",
+        "Columnas de origen en Hermes en mayúsculas. Meses de 30 días, como en la Matriz de Seguimiento.",
+        "tab:diccionario", "elaboración propia."), encoding="utf-8")
+    for f in FIGURAS:
+        base = mzl if f.sede else carpeta
+        if base is None:
+            continue
+        origen = base / MODULOS[f.mod] / f.archivo
+        if origen.exists():
+            shutil.copy(origen, figs / f"{f.clave}.png")
+            (gen / f"fig_{f.clave}.tex").write_text(figura_tex(f"{f.clave}.png", f.titulo, f.nota, f"fig:{f.clave}", fuente, f.alto),
+                                                    encoding="utf-8")
     return destino
 
 
-def _exportar_anexo(carpeta, gen, figs_dir, sufijo, modulos, figuras, fuente) -> Path:
-    for modulo, codigo, _ in MODULOS:
-        if codigo not in modulos or not (carpeta / modulo).exists():
-            continue
-        partes = []
-        for archivo, hoja, titulo, nota, filas, cols in TABLAS.get(codigo, []):
-            df = _tabla_df(carpeta, modulo, archivo, hoja, filas, cols)
-            if df is not None and len(df):
-                partes.append(tabla_tex(df, f"{titulo} (sede Manizales)", nota, f"tab:{codigo}{sufijo}_{hoja}", fuente))
-        for nombre_png in figuras.get(codigo, []):
-            f = carpeta / modulo / nombre_png
-            if f.exists():
-                nombre = f"{codigo}{sufijo}_{f.name}"
-                shutil.copy(f, figs_dir / nombre)
-                titulo, nota = FIGURAS.get(f"{modulo}/{f.name}", (f.stem, ""))
-                partes.append(figura_tex(nombre, f"{titulo} (sede Manizales)", nota,
-                                         f"fig:{codigo}{sufijo}_{f.name.split('_')[0]}", fuente))
-        (gen / f"{codigo}{sufijo}.tex").write_text("\n".join(partes), encoding="utf-8")
-    return gen.parent
+def _carpeta_reciente(salidas: Path, patron: str) -> Path | None:
+    c = sorted(p for p in salidas.glob(patron) if p.is_dir())
+    return c[-1] if c else None
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Exporta los resultados al documento LaTeX")
-    ap.add_argument("--resultados", default=None, help="carpeta de resultados (por defecto, la más reciente)")
+    ap = argparse.ArgumentParser(description="Exporta cifras, tablas y figuras a documento/ (LaTeX)")
+    ap.add_argument("--resultados", help="carpeta de resultados nacionales (por defecto, la más reciente)")
+    ap.add_argument("--sede", help="carpeta de resultados de Manizales para el anexo (por defecto, la más reciente)")
     args = ap.parse_args(argv)
     salidas = RAIZ / "outputs"
-    carpeta = Path(args.resultados) if args.resultados else _carpeta_reciente(salidas)
-    print("Exportado a:", exportar(carpeta))
-    # Anexo de Manizales: la carpeta más reciente de esa sede, si existe
-    mzl = sorted(salidas.glob("*_MANIZALES"))
-    if mzl:
-        exportar(mzl[-1], sufijo="MZL", modulos=["M3", "M6"],
-                 figuras={"M3": ["1_liquidacion_total.png"], "M6": ["1_serie.png", "5_pronostico.png"]})
-        print("Anexo de Manizales:", mzl[-1].name)
+    carpeta = Path(args.resultados) if args.resultados else _carpeta_reciente(salidas, "*_NACIONAL")
+    if carpeta is None:
+        raise SystemExit(f"No hay resultados en {salidas}. Ejecute antes: python -m extension_unal")
+    mzl = Path(args.sede) if args.sede else _carpeta_reciente(salidas, "*_MANIZALES")
+    print("Exportado a:", exportar(carpeta, mzl), "| nacional:", carpeta.name, "| anexo:", mzl.name if mzl else "sin sede")
 
 
 if __name__ == "__main__":
