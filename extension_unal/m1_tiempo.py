@@ -6,7 +6,7 @@ Diseño
   proyectos que terminaron antes solo están en Hermes si seguían abiertos cuando se implantó.
 - Tiempo: días entre FECHA FIN EJECUCIÓN y FECHA FIN PROCESO LIQUIDACIÓN.
 - Evento: proyecto liquidado. Censura: no liquidado al corte (se sabe que lleva al menos t días).
-- Plazo normativo: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (columnas de Hermes): 60 días sin
+- Plazo registrado: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (columnas de Hermes): 60 días sin
   contrato (abiertos al público) o 6 meses con entidad contratante; 180 días si falta.
 
 Métodos
@@ -48,7 +48,7 @@ ANIO_REFERENCIA = 2022   # centro de la variable año de fin
 DESCRIPCIONES = {
     "poblacion": "Cómo se construyó la población: incluidos, eventos, censurados y exclusiones.",
     "curvas": "Por grupo: proyectos, liquidados, mediana de días hasta la liquidación (IC 95 %) y proporción liquidada a 6, 12 y 24 meses.",
-    "plazo": "Por grupo: proporción liquidada dentro del plazo normativo entre proyectos cuyo plazo ya venció (IC 95 %).",
+    "plazo": "Por grupo: proporción liquidada dentro del plazo registrado entre proyectos cuyo plazo ya venció (IC 95 %).",
     "logrank": "Pruebas log-rank: ¿las curvas de liquidación son iguales entre grupos?",
     "supuestos": ("Prueba de riesgos proporcionales del modelo de Cox (residuos de Schoenfeld), comparación de "
                   "distribuciones AFT por AIC y pendiente de los residuos de Cox-Snell (1 = buen ajuste)."),
@@ -184,7 +184,7 @@ REFERENCIAS = {"modalidad_g": "Educación continua", "unidad": None, "valor_g": 
 NOMBRES = {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "valor_g": "Valor del proyecto",
            "duracion_g": "Duración de la ejecución", "origen_g": "Origen de la propuesta",
            "anio_fin": "Año de fin (por cada año más reciente)",
-           "plazo_g": "Plazo normativo", "anio_g": "Año de fin de la ejecución"}
+           "plazo_g": "Plazo registrado", "anio_g": "Año de fin de la ejecución"}
 
 
 def _diseno(df: pd.DataFrame, variables: list[str]) -> tuple[pd.DataFrame, dict]:
@@ -512,22 +512,54 @@ def fig_curvas(df: pd.DataFrame):
     return fig
 
 
-def fig_modelo(tmod: pd.DataFrame, tipo: str):
-    """Gráfico de bosque: razón de tiempo (AFT) o de riesgos (Cox) de cada factor, con IC 95 %."""
+SEDES_TITULO = {"BOGOTA": "Bogotá", "MEDELLIN": "Medellín", "MANIZALES": "Manizales", "PALMIRA": "Palmira",
+                "AMAZONIA": "Amazonia", "ORINOQUIA": "Orinoquia", "CARIBE": "Caribe", "LA_PAZ": "La Paz",
+                "LA PAZ": "La Paz", "TUMACO": "Tumaco"}
+
+
+def _ic_a_tupla(txt) -> tuple[float, float] | None:
+    try:
+        a, b = str(txt).split(" a ")
+        return float(a), float(b)
+    except (ValueError, AttributeError):
+        return None
+
+
+def fig_modelo(tmod: pd.DataFrame, tipo: str, rob: pd.DataFrame | None = None):
+    """Gráfico de bosque: razón de tiempo de cada factor con el IC 95 % del modelo (línea gruesa)
+    y el IC 95 % robusto por director (línea fina con topes). El color sigue al IC robusto, que es
+    el que usan las conclusiones: azul si excluye 1, gris si no."""
     plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     col = "HR" if tipo == "Cox" else "razon_de_tiempo"
     t = tmod.iloc[::-1].reset_index(drop=True)
+    robusto = {}
+    if rob is not None:
+        for _, r in rob.iterrows():
+            ic = _ic_a_tupla(r["ic95_robusto_director"])
+            if ic:
+                robusto[(r["variable"], "" if pd.isna(r["categoria"]) else r["categoria"])] = ic
     fig, ax = plt.subplots(figsize=(9, 0.42 * len(t) + 1.4))
-    color = np.where(t["p_valor"] < 0.05, "#1f4e79", "#9e9e9e")
-    ax.errorbar(t[col], range(len(t)), xerr=[t[col] - t["ic95_inf"], t["ic95_sup"] - t[col]],
-                fmt="none", ecolor=color, elinewidth=1.2)
-    ax.scatter(t[col], range(len(t)), color=color, zorder=3, s=18)
+    for i, r in t.iterrows():
+        ic_r = robusto.get((r["variable"], r["categoria"]))
+        if ic_r:
+            sig = ic_r[0] > 1 or ic_r[1] < 1
+        else:
+            sig = r["p_valor"] < 0.05
+        color = "#1f4e79" if sig else "#9e9e9e"
+        ax.plot(r[["ic95_inf", "ic95_sup"]].astype(float), [i, i], color=color, lw=2.6, solid_capstyle="butt")
+        if ic_r:
+            ax.errorbar([(ic_r[0] + ic_r[1]) / 2], [i], xerr=[[(ic_r[1] - ic_r[0]) / 2]], fmt="none",
+                        ecolor=color, elinewidth=0.9, capsize=3)
+        ax.scatter([r[col]], [i], color=color, zorder=3, s=20)
     ax.axvline(1, color="k", lw=0.8)
     ax.set_yticks(range(len(t)))
 
     def corto(a, b):
+        b = "" if pd.isna(b) else b
         b = b.replace("Invitación directa entre dependencias de la Universidad Nacional", "Entre dependencias UNAL")
         b = b.replace(" (menor valor)", "").replace(" (mayor valor)", "")
+        for k, v in SEDES_TITULO.items():
+            b = b.replace(k, v)
         txt = f"{a.split(' (')[0]}: {b}" if b else a
         import textwrap
         return textwrap.fill(txt, 52)              # en dos líneas, sin cortar palabras
@@ -537,9 +569,9 @@ def fig_modelo(tmod: pd.DataFrame, tipo: str):
     ax.set_xticks(marcas)
     ax.set_xticklabels([f"{m:g}" for m in marcas])
     ax.minorticks_off()
-    ax.set_xlabel("Razón de riesgos (HR). > 1: se liquida más rápido" if tipo == "Cox" else
-                  "Razón de tiempo (TR). > 1: tarda más que la referencia; < 1: tarda menos")
-    ax.set_title(f"Factores asociados al tiempo de liquidación ({tipo}; gris = no significativo)", fontsize=9)
+    ax.set_xlabel("Razón de tiempo (TR). > 1: tarda más que la referencia; < 1: tarda menos.\n"
+                  "Línea gruesa: IC 95 % del modelo; línea fina con topes: IC 95 % robusto por director")
+    ax.set_title("Factores asociados al tiempo de liquidación (gris = el IC robusto incluye 1)", fontsize=9)
     ax.grid(alpha=0.3, axis="x")
     fig.tight_layout()
     return fig
@@ -575,12 +607,12 @@ def _guardar(fig, ruta: Path) -> Path:
     return ruta
 
 
-def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
+def _figuras(carpeta: Path, df, tmod, tipo, rob=None) -> list[Path]:
     carpeta.mkdir(parents=True, exist_ok=True)
     rutas = [_guardar(fig_curvas(df), carpeta / "1_liquidacion.png")]
     if "cox_snell" in tmod.attrs:
         rutas.append(_guardar(fig_cox_snell(tmod.attrs["cox_snell"], tipo), carpeta / "2_diagnostico_cox_snell.png"))
-    rutas.append(_guardar(fig_modelo(tmod, tipo), carpeta / "3_modelo_factores.png"))
+    rutas.append(_guardar(fig_modelo(tmod, tipo, rob), carpeta / "3_modelo_factores.png"))
     return rutas
 
 
@@ -635,7 +667,8 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     plazo = paso_plazo(df, d.fecha_corte)
     lr = logrank(df, VARIABLES_LOGRANK)
     m = paso_modelo(df)
-    figuras = _figuras(carpeta, df, m.tabla, m.tipo)
+    rob = robustez_director(df, m.X, m.mapa, m.tabla, m.tipo)
+    figuras = _figuras(carpeta, df, m.tabla, m.tipo, rob)
     excl_mod, rapidas = paso_exclusiones(df, pob)
     sin_valor, sens_valor = paso_sin_valor(df, m.tabla, m.tipo)
     mediana_liq = float(df.loc[df["evento"] == 1, "dias"].median())
@@ -648,7 +681,7 @@ def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
               "censurados": paso_censurados(df),
               "ajuste": pd.DataFrame([{"modelo": m.tipo, "indice_C": m.concordancia,
                                        "riesgos_proporcionales": "Sí" if m.cumple_ph else "No"}]),
-              "robustez_director": robustez_director(df, m.X, m.mapa, m.tabla, m.tipo),
+              "robustez_director": rob,
               "valor_faltante": sin_valor, "sensibilidad_valor": sens_valor,
               "evento_quipu": paso_evento(df), "excluidos": excl_mod, "liquidacion_inmediata": rapidas}
     lectura = _lectura(d, pob, curvas, plazo, lr, m.tabla, m.supuestos, m.tipo, m.cumple_ph, m.concordancia)

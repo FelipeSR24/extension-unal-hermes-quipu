@@ -85,8 +85,30 @@ def tex(texto) -> str:
     return "".join(_UNICODE.get(c, c) for c in s)
 
 
+SEDES_TITULO = {"BOGOTA": "Bogotá", "MEDELLIN": "Medellín", "MANIZALES": "Manizales", "PALMIRA": "Palmira",
+                "AMAZONIA": "Amazonia", "ORINOQUIA": "Orinoquia", "CARIBE": "Caribe", "LA_PAZ": "La Paz",
+                "LA PAZ": "La Paz", "TUMACO": "Tumaco", "OTRAS SEDES": "Otras sedes"}
+_SEDES_RE = re.compile("|".join(sorted(SEDES_TITULO, key=len, reverse=True)))
+
+
+def _presentar(v: str) -> str:
+    """Nombres propios en mayúscula/minúscula normal con tildes (Manizales, Bogotá)."""
+    return _SEDES_RE.sub(lambda m: SEDES_TITULO[m.group(0)], v)
+
+
+_NUMEROSA = re.compile(r"^\s*[<>]?\s*[+-]?[\d.,]+(\s*a\s*[+-]?[\d.,]+)?(\s*%)?\s*$")
+
+
+def _parece_numerica(col: pd.Series) -> bool:
+    """Columna de texto cuyos valores son números o intervalos ya formateados: se alinea a la derecha."""
+    vals = [str(v).strip() for v in col if pd.notna(v) and str(v).strip() not in ("", "nan")]
+    return bool(vals) and all(_NUMEROSA.match(v) for v in vals)
+
+
 def _celda(v) -> str:
-    return tex(v) if isinstance(v, str) else (num(v) if pd.notna(v) else "")
+    if isinstance(v, str):
+        return tex(_presentar(v)).replace(r"\_", r"\_\allowbreak{}")
+    return num(v) if pd.notna(v) else ""
 
 
 def _ancho_columnas(df: pd.DataFrame) -> tuple[str, list[int]]:
@@ -98,7 +120,7 @@ def _ancho_columnas(df: pd.DataFrame) -> tuple[str, list[int]]:
         valores = max([len(_celda(v)) for v in df[c]] + [1])
         palabra = max(len(w) for w in str(c).replace("_", " ").split() or [""])
         ancho = max(valores, palabra, 4)
-        numerica = pd.api.types.is_numeric_dtype(df[c])
+        numerica = pd.api.types.is_numeric_dtype(df[c]) or _parece_numerica(df[c])
         if ancho <= 24:
             specs.append("r" if numerica else "l")
         else:
@@ -110,9 +132,15 @@ def _ancho_columnas(df: pd.DataFrame) -> tuple[str, list[int]]:
     return "".join(specs), anchos
 
 
+def _tex_enc(nombre: str) -> str:
+    """Escapa el encabezado conservando los tramos en modo matemático ($...$)."""
+    partes = str(nombre).replace("_", " ").split("$")
+    return "".join(f"${t}$" if i % 2 else tex(t) for i, t in enumerate(partes))
+
+
 def _encabezado(nombre: str, ancho: int) -> str:
     """Encabezado partido en líneas de hasta `ancho` caracteres (tabular anidado)."""
-    palabras, lineas, actual = tex(str(nombre).replace("_", " ")).split(), [], ""
+    palabras, lineas, actual = _tex_enc(nombre).split(), [], ""
     for w in palabras:
         if actual and len(actual) + 1 + len(w) > max(ancho, 6):
             lineas.append(actual); actual = w
@@ -192,7 +220,10 @@ def _no_dentro(df):
 ACTOR = {"nivel": "Nivel", "actor": "Actor", "proyectos": "Proyectos",
          "observado_IC95": "Liquidados a tiempo, % (IC 95 %)",
          "esperado_%": "Esperado (%)", "O/E_IC95": "O/E (IC 95 % exacto)",
-         "clase_con_sobredispersion": "Clase con sobredispersión", "clase_solo_azar": "Clase solo por azar"}
+         "clase_con_sobredispersion": "Clase"}
+_CLASES_CORTAS = {"Mejor de lo esperado (99,8 %)": "Mejor (99,8 %)", "Mejor de lo esperado (95 %)": "Mejor (95 %)",
+                  "Dentro de lo esperado": "Dentro", "Peor de lo esperado (95 %)": "Peor (95 %)",
+                  "Peor de lo esperado (99,8 %)": "Peor (99,8 %)"}
 DIAG = {"supuesto": "Supuesto", "prueba": "Prueba", "hipotesis_nula": "H0", "estadistico": "Estadístico",
         "p_valor": "p", "cumple_supuesto": "¿Se cumple?"}
 
@@ -206,22 +237,18 @@ TABLAS: list[T] = [
     T("poblacion", "M1", "poblacion", "Construcción de la población de análisis (M1, M2 y M3)",
       "La mediana sin censura usa solo los liquidados; se reporta para contrastarla con Kaplan-Meier.",
       {"paso": "Paso", "proyectos": "Proyectos"}),
-    T("numericas", "M0", "descriptivo", "Variables cuantitativas: tendencia central, dispersión, forma y atípicos",
-      "Atípicos por la regla de Tukey (fuera de Q1 - 1,5 RIC y Q3 + 1,5 RIC). La fila de Kaplan-Meier da cuartiles con censura.",
-      {"variable": "Variable", "unidad": "Unidad", "n": "n", "faltantes": "Faltantes", "media": "Media",
-       "desv_estandar": "DE", "Q1": "Q1", "mediana": "Mediana", "Q3": "Q3", "maximo": "Máximo",
-       "asimetria": "Asimetría", "%_atipicos": "Atípicos (%)"}),
+    T("numericas", "M0", "_numericas", "Variables cuantitativas: tendencia central, dispersión, forma y atípicos",
+      "Atípicos por la regla de Tukey (fuera de Q1 - 1,5 RIC y Q3 + 1,5 RIC). La fila de Kaplan-Meier da cuartiles con censura.", None),
     # --- 6.2.1 M1: tiempo hasta la liquidación (tablas 6 a 9) --------------------------------
     T("km", "M1", "_km", "Tiempo hasta la liquidación (Kaplan-Meier) y proporción liquidada a tiempo",
       "Mediana en días desde el fin de la ejecución; porcentaje liquidado a 6, 12 y 24 meses (meses de 30 días). "
       "El porcentaje a tiempo es sobre los proyectos cuyo plazo ya venció (IC de Wilson).", None),
     T("logrank", "M1", "_logrank", "Pruebas log-rank sin estratificar y estratificadas por modalidad",
       "La versión estratificada compara los grupos dentro de cada modalidad.", None),
-    T("supuestos_m1", "M1", "supuestos", "Supuesto de riesgos proporcionales del modelo de Cox y elección de la distribución AFT",
-      "Schoenfeld (Grambsch-Therneau, tiempo por rangos): p mínimo entre las categorías de cada variable. "
-      "AFT: menor AIC; pendiente de Cox-Snell cercana a 1 indica buen ajuste.",
-      {"variable": "Variable o modelo", "prueba": "Prueba", "p_valor_min": "p", "cumple_5pct": "Resultado",
-       "AIC": "AIC", "pendiente_cox_snell": "Pendiente Cox-Snell"}),
+    T("supuestos_m1", "M1", "_supuestos", "Supuesto de riesgos proporcionales del modelo de Cox y elección de la distribución AFT",
+      "Riesgos proporcionales: prueba de Grambsch-Therneau sobre los residuos de Schoenfeld (tiempo por rangos), "
+      "p mínimo entre las categorías de cada variable. Distribución AFT: menor AIC; pendiente de Cox-Snell cercana a 1 "
+      "indica buen ajuste.", None),
     T("aft", "M1", "_aft", "Modelo AFT log-logístico: razones de tiempo con IC 95 % del modelo y robusto por director",
       "Razón de tiempo > 1: se tarda más que la referencia. IC robusto: bootstrap de 200 réplicas remuestreando directores.", None),
     # --- 6.2.2 M2: actores (tablas 10 y 11) --------------------------------------------------
@@ -232,8 +259,10 @@ TABLAS: list[T] = [
        "AUC": "AUC", "hosmer_lemeshow_p": "p Hosmer-Lemeshow", "max_dif_deciles_puntos": "Dif. máx. por decil",
        "VIF_maximo": "VIF máximo"}),
     T("actores", "M2", "_actores", "Sedes y facultades frente a lo esperado por su tipo de proyectos",
-      "O/E: observados entre esperados; IC exacto por inversión de la prueba Poisson-binomial. Todas las sedes "
-      "evaluadas; de las facultades, solo las que quedan fuera de lo esperado aun con sobredispersión.", None),
+      "O/E: observados entre esperados; IC exacto por inversión de la prueba Poisson-binomial. La clase usa los "
+      "límites ampliados por la sobredispersión phi: «Mejor (99,8 %)» = mejor de lo esperado fuera del límite de "
+      "99,8 %, «Dentro» = dentro de lo esperado. Todas las sedes evaluadas; de las facultades, solo las que quedan "
+      "fuera de lo esperado.", None),
     # --- 6.2.3 M3: alerta temprana (tablas 12 y 13) ------------------------------------------
     T("eleccion_m3", "M3", "_eleccion", "Validación interna: selección de variables y del modelo final",
       "Ajuste con fin antes de 2021; validación con 2021-2022. El complejo reemplaza a la referencia solo si la "
@@ -243,13 +272,18 @@ TABLAS: list[T] = [
       "Brier (0 = perfecto) y calibración (pendiente 1 e intercepto 0 = bien calibrado).", None),
     # --- 6.3.1 M4: portafolio, concentración y puente (tablas 14 a 16) -----------------------
     T("portafolio", "M4", "portafolio", "Portafolio de servicios de extensión desde 2018",
-      "Valor en SMMLV del año de inicio.", None),
+      "Valor en SMMLV del año de inicio.",
+      {"servicio": "Tipo de servicio", "proyectos": "Proyectos", "%_proyectos": "Proyectos (%)",
+       "valor_total_smmlv": "Valor total (SMMLV)", "%_valor": "Valor (%)",
+       "valor_mediano_smmlv": "Valor mediano (SMMLV)", "valor_medio_smmlv": "Valor medio (SMMLV)"}),
     T("anova", "M4", "anova_valor", "Diferencias del valor (logaritmo, SMMLV) entre tipos de servicio: pruebas y supuestos",
       "Análisis observacional. Como Levene rechaza varianzas iguales, la decisión usa Welch; Kruskal-Wallis y la "
       "prueba de Wald con errores robustos por director la contrastan.",
       {"prueba": "Prueba", "estadistico": "Estadístico", "p_valor": "p", "lectura": "Lectura"}),
     T("puente", "M4", "puente", "Puente con la Parte I: valor pendiente de liquidar en los actores de mayor valor",
-      "Población de M1; pendiente: plazo vencido y sin liquidar al corte. Top 10 %: actores de mayor valor total.",
+      "Población de M1 (cohorte de cierre); pendiente: plazo vencido y sin liquidar al corte. Top 10 %: actores de "
+      "mayor valor total. El nivel de entidades usa solo los proyectos con entidad contratante registrada; por eso "
+      "sus totales difieren de los del nivel de directores.",
       {"nivel": "Nivel", "actores": "Actores", "top_10%_actores": "Top 10 % (n)",
        "valor_total_smmlv": "Valor total (SMMLV)", "%_del_valor_total_en_top10": "% del valor total en el top 10 %",
        "proyectos_pendientes": "Proyectos pendientes", "valor_pendiente_smmlv": "Valor pendiente (SMMLV)",
@@ -258,19 +292,17 @@ TABLAS: list[T] = [
     T("estructura", "M5", "estructura", "Estructura de la red director-entidad", "",
       {"medida": "Medida", "valor": "Valor"}),
     # --- 6.3.3 M6: evolución mensual (tablas 18 a 22) ----------------------------------------
-    T("identificacion_m6", "M6", "_identificacion", "Identificación de la serie: raíz unitaria y ruta Box-Jenkins",
-      "ADF y Phillips-Perron al 1 % (H0: raíz unitaria); KPSS (H0: estacionaria). Cada paso de la ruta revisa la "
-      "diferenciación y la cancelación de raíces MA (sobrediferenciación).", None),
-    T("coef_m6", "M6", "coeficientes", "Coeficientes del modelo final (errores estándar robustos)",
-      "Variable dependiente: logaritmo del valor mensual. Efectos mensuales frente a enero.",
-      {"parametro": "Parámetro", "estimacion": "Estimación", "error_estandar": "EE", "p_valor": "p",
-       "ic95_inf": "IC inf.", "ic95_sup": "IC sup."}),
+    T("identificacion_m6", "M6", "_identificacion", "Pruebas de raíz unitaria y estacionariedad de la serie",
+      "ADF y Phillips-Perron al 1 % (H0: raíz unitaria); KPSS (H0: estacionaria), sobre el logaritmo de la serie "
+      "sin los efectos mensuales. La ruta de identificación que sigue a estas pruebas se describe en el texto.", None),
+    T("coef_m6", "M6", "_coef", "Coeficientes del modelo final (errores estándar robustos)",
+      "Variable dependiente: logaritmo del valor mensual. Efectos mensuales frente a enero.", None),
     T("diag_m6", "M6", "diagnostico", "Validación de los supuestos de los residuos del modelo final", "", DIAG),
     T("candidatos_m6", "M6", "candidatos_intervencion", "Efecto de la intervención de 2020 en los candidatos válidos",
       "Candidatos con residuos sin autocorrelación, coeficientes ARMA significativos y raíces fuera del círculo "
       "unitario. Efecto en millones de pesos constantes por mes, al nivel medio de la serie.",
       {"modelo": "Modelo", "AICc_entrenamiento": "AICc", "efecto_%": "Efecto (%)", "efecto_millones_mes": "Efecto (millones/mes)",
-       "efecto_ic95": "IC 95 %", "p_valor": "p", "dentro_de_2_AICc": "A 2 AICc", "elegido": "Elegido"}),
+       "efecto_ic95": "IC 95 %", "p_valor": "p", "dentro_de_2_AICc": "$\\Delta$AICc $\\le$ 2", "elegido": "Elegido"}),
     T("validacion_m6", "M6", "_validacion", "Validación del pronóstico: último año y origen móvil",
       "Año de validación: septiembre de 2025 a agosto de 2026, no usado para estimar (MAE y RMSE en millones). "
       "Origen móvil: 24 orígenes con ventana creciente; Diebold-Mariano con la corrección de Harvey, Leybourne y "
@@ -345,14 +377,29 @@ def _tabla_aft(carpeta: Path) -> pd.DataFrame | None:
     if m is None:
         return None
     m = m.copy()
-    m["IC 95 % del modelo"] = [f"{num(a, 2)} a {num(b, 2)}" for a, b in zip(m["ic95_inf"], m["ic95_sup"])]
-    if r is not None:
-        rr = r.set_index(["variable", "categoria"])["ic95_robusto_director"]
-        m["IC 95 % robusto por director"] = [rr.get((a, b), "") for a, b in zip(m["variable"], m["categoria"])]
-    m = m.rename(columns={"variable": "Variable", "categoria": "Categoría", "razon_de_tiempo": "Razón de tiempo", "p_valor": "p"})
-    return m[[c for c in ["Variable", "Categoría", "Razón de tiempo", "IC 95 % del modelo", "IC 95 % robusto por director", "p"]
-              if c in m]]
-
+    rr = (r.assign(categoria=r["categoria"].fillna("")).set_index(["variable", "categoria"])
+          ["ic95_robusto_director"] if r is not None else None)
+    filas, vista = [], None
+    for _, f in m.iterrows():
+        cat = "" if pd.isna(f["categoria"]) else str(f["categoria"])
+        ref = ""
+        if " (vs " in cat:
+            cat, ref = cat.rsplit(" (vs ", 1)
+            ref = ref[:-1] if ref.endswith(")") else ref
+        if f["variable"] != vista:
+            vista = f["variable"]
+            filas.append({"Categoría": "§ " + (f"{vista} (referencia: {ref})" if ref else vista),
+                          "Razón de tiempo": "", "IC 95 % del modelo": "",
+                          "IC 95 % robusto por director": "", "p": np.nan})
+        robusto = ""
+        if rr is not None:
+            robusto = str(rr.get((f["variable"], "" if pd.isna(f["categoria"]) else f["categoria"]), ""))
+        filas.append({"Categoría": cat or "Por cada año más reciente",
+                      "Razón de tiempo": num(f["razon_de_tiempo"], 2),
+                      "IC 95 % del modelo": f"{num(f['ic95_inf'], 2)} a {num(f['ic95_sup'], 2)}",
+                      "IC 95 % robusto por director": a_espanol(robusto) if robusto not in ("", "nan") else "",
+                      "p": f["p_valor"]})
+    return pd.DataFrame(filas)
 
 def _tabla_actores(carpeta: Path) -> pd.DataFrame | None:
     sd = hoja(carpeta, "M2", "sedes")
@@ -366,62 +413,69 @@ def _tabla_actores(carpeta: Path) -> pd.DataFrame | None:
         f["actor"] = f["actor"].astype(str).str.replace(r"^[A-ZÁÉÍÓÚÑ_]+ - ", "", regex=True)
         partes.append(f)
     t = pd.concat(partes, ignore_index=True)
+    t["clase_con_sobredispersion"] = t["clase_con_sobredispersion"].map(_CLASES_CORTAS).fillna(t["clase_con_sobredispersion"])
     return t[[c for c in ACTOR if c in t.columns]].rename(columns=ACTOR)
-
 
 def _tabla_eleccion(carpeta: Path) -> pd.DataFrame | None:
     sel = hoja(carpeta, "M3", "seleccion_variables")
     ele = hoja(carpeta, "M3", "eleccion_modelo")
     if sel is None or ele is None:
         return None
-    filas = [{"Candidato": r["conjunto_de_variables"], "Índice C validación": num(r["indice_C_validacion"], 3),
-              "IC 95 %": "", "Diferencia frente a la referencia (IC 95 %)": "", "Elegido": ""}
-             for _, r in sel.iterrows()]
-    filas.append({"Candidato": "--- Modelo final (conjunto elegido) ---", "Índice C validación": "", "IC 95 %": "",
-                  "Diferencia frente a la referencia (IC 95 %)": "", "Elegido": ""})
+    filas = [{"Candidato": "§ Selección del conjunto de variables (AFT log-logística en todos)",
+              "Índice C en la validación": "", "IC 95 %": "", "Diferencia frente a la referencia (IC 95 %)": "",
+              "Elegido": ""}]
+    filas += [{"Candidato": r["conjunto_de_variables"], "Índice C en la validación": num(r["indice_C_validacion"], 3),
+               "IC 95 %": "", "Diferencia frente a la referencia (IC 95 %)": "", "Elegido": ""}
+              for _, r in sel.iterrows()]
+    filas.append({"Candidato": "§ Elección del modelo final (conjunto elegido, distribución por AIC)",
+                  "Índice C en la validación": "", "IC 95 %": "", "Diferencia frente a la referencia (IC 95 %)": "",
+                  "Elegido": ""})
     for _, r in ele.iterrows():
-        filas.append({"Candidato": r["modelo"], "Índice C validación": num(r["indice_C_validacion_interna"], 3),
+        nombre = ("Referencia (solo tipo de proyecto)" if str(r["modelo"]).startswith("Referencia")
+                  else "AFT, tipo + contrato (distribución por AIC)")
+        dif = r.get("diferencia_vs_referencia", "")
+        filas.append({"Candidato": nombre, "Índice C en la validación": num(r["indice_C_validacion_interna"], 3),
                       "IC 95 %": a_espanol(str(r["C_IC95"])),
-                      "Diferencia frente a la referencia (IC 95 %)": a_espanol(str(r.get("diferencia_vs_referencia", "") or "")),
-                      "Elegido": str(r.get("elegido", "") or "")})
+                      "Diferencia frente a la referencia (IC 95 %)": "" if pd.isna(dif) else a_espanol(str(dif)),
+                      "Elegido": "" if pd.isna(r.get("elegido")) else str(r.get("elegido"))})
     return pd.DataFrame(filas)
-
 
 def _tabla_prueba(carpeta: Path) -> pd.DataFrame | None:
     de = hoja(carpeta, "M3", "desempeno")
     mo = hoja(carpeta, "M3", "momentos")
     if de is None:
         return None
-    filas = []
-    for _, r in de.iterrows():
-        filas.append({"Modelo": r["modelo"], "Evaluación": "Toda la prueba: índice C", "Proyectos": "",
-                      "C o AUC (IC 95 %)": f"{num(r['indice_C'], 3)} ({a_espanol(str(r['C_IC95']))})",
+
+    def nombre(m):
+        return "Referencia (solo tipo de proyecto)" if str(m).startswith("Referencia") else "AFT, tipo + contrato"
+
+    def orden(df):
+        return df.sort_values(df.columns[0], key=lambda c: c.astype(str).str.startswith("Referencia"))
+
+    filas = [{"Momento": "§ Toda la prueba: índice C de concordancia (IC 95 %)"}]
+    for _, r in orden(de).iterrows():
+        filas.append({"Momento": "", "Modelo": nombre(r["modelo"]), "Proyectos": "",
+                      "AUC o C (IC 95 %)": f"{num(r['indice_C'], 3)} ({a_espanol(str(r['C_IC95']))})",
                       "Brier": "", "Pendiente": "", "Intercepto": ""})
     if mo is not None:
-        for _, r in mo.iterrows():
-            filas.append({"Modelo": r["modelo"], "Evaluación": r["momento"], "Proyectos": num(r["proyectos"], 0),
-                          "C o AUC (IC 95 %)": f"AUC {num(r['AUC'], 3)}", "Brier": num(r["Brier"], 3),
-                          "Pendiente": num(r["pendiente_calibracion"], 2), "Intercepto": num(r["intercepto_calibracion"], 2)})
-    t = pd.DataFrame(filas)
-    t["Modelo"] = t["Modelo"].astype(str).str.replace("Referencia (AFT, solo tipo de proyecto)", "Referencia", regex=False)
-    return t
-
+        for momento in mo["momento"].unique():
+            filas.append({"Momento": "§ " + str(momento).replace("plazo normativo", "plazo registrado")})
+            g = mo[mo["momento"] == momento]
+            for _, r in orden(g.assign(_m=g["modelo"])).iterrows():
+                filas.append({"Momento": "", "Modelo": nombre(r["modelo"]), "Proyectos": num(r["proyectos"], 0),
+                              "AUC o C (IC 95 %)": num(r["AUC"], 3), "Brier": num(r["Brier"], 3),
+                              "Pendiente": num(r["pendiente_calibracion"], 2),
+                              "Intercepto": num(r["intercepto_calibracion"], 2)})
+    t = pd.DataFrame(filas).fillna("")
+    return t[["Momento", "Modelo", "Proyectos", "AUC o C (IC 95 %)", "Brier", "Pendiente", "Intercepto"]]
 
 def _tabla_identificacion(carpeta: Path) -> pd.DataFrame | None:
     ra = hoja(carpeta, "M6", "raiz_unitaria")
-    ru = hoja(carpeta, "M6", "identificacion")
-    if ru is None:
+    if ra is None:
         return None
-    filas = []
-    if ra is not None:
-        for _, r in ra.iterrows():
-            filas.append({"Paso": f"Raíz unitaria: {r['serie']}",
-                          "Detalle": f"{r['prueba']}: estadístico {num(r['estadistico'], 2)}, p {num(r['p_valor'], 3)}. {r['conclusion']}."})
-    for _, r in ru.iterrows():
-        filas.append({"Paso": f"Ruta {r['paso']}: {r['especificacion']}",
-                      "Detalle": f"{r['criterio']}. Modelo: {r['modelo_elegido']}. {r['resultado']}."})
-    return pd.DataFrame(filas)
-
+    return pd.DataFrame({"Serie": ra["serie"], "Prueba": ra["prueba"],
+                         "Estadístico": ra["estadistico"], "p": ra["p_valor"],
+                         "Decisión": ra["conclusion"]})
 
 def _tabla_validacion(carpeta: Path) -> pd.DataFrame | None:
     va = hoja(carpeta, "M6", "validacion")
@@ -447,9 +501,72 @@ def _tabla_pronostico(carpeta: Path) -> pd.DataFrame | None:
                          "IC 95 % del modelo": [f"{num(a, 0)} a {num(c, 0)}" for a, c in zip(p["li_95"], p["ls_95"])]})
 
 
+def _fmt_fila(v, m) -> str:
+    """Formato por fila: decimales según la magnitud típica de la fila."""
+    if pd.isna(v):
+        return ""
+    d = 2 if m < 10 else (1 if m < 1000 else 0)
+    return num(float(v), d)
+
+
+def _tabla_numericas(carpeta: Path) -> pd.DataFrame | None:
+    n = hoja(carpeta, "M0", "descriptivo")
+    if n is None:
+        return None
+    filas = []
+    for _, r in n.iterrows():
+        stats = ["media", "desv_estandar", "Q1", "mediana", "Q3", "maximo"]
+        m = max(abs(pd.to_numeric(r[c], errors="coerce")) for c in stats if pd.notna(r[c]))
+        fila = {"Variable (unidad)": f"{r['variable']} ({r['unidad']})",
+                "n": num(r["n"], 0), "Faltantes": num(r["faltantes"], 0)}
+        for c, nom in zip(stats, ["Media", "DE", "Q1", "Mediana", "Q3", "Máximo"]):
+            fila[nom] = _fmt_fila(r[c], m)
+        fila["Asimetría"] = "" if pd.isna(r["asimetria"]) else num(float(r["asimetria"]), 2)
+        fila["Atípicos (%)"] = "" if pd.isna(r["%_atipicos"]) else num(float(r["%_atipicos"]), 1)
+        filas.append(fila)
+    return pd.DataFrame(filas)
+
+
+def _tabla_supuestos(carpeta: Path) -> pd.DataFrame | None:
+    su = hoja(carpeta, "M1", "supuestos")
+    if su is None:
+        return None
+    vacia = {"Variable o modelo": "", "p": np.nan, "Resultado": "", "AIC": np.nan,
+             "Pendiente de Cox-Snell": np.nan}
+    filas = [dict(vacia, **{"Variable o modelo": "§ Riesgos proporcionales (Cox; Grambsch-Therneau)"})]
+    ph = su[su["prueba"].astype(str).str.startswith("Riesgos")]
+    for _, r in ph.iterrows():
+        filas.append(dict(vacia, **{"Variable o modelo": r["variable"], "p": r["p_valor_min"],
+                                    "Resultado": "Se cumple" if r["cumple_5pct"] == "Sí" else "No se cumple"}))
+    filas.append(dict(vacia, **{"Variable o modelo": "§ Elección de la distribución AFT (menor AIC)"}))
+    aft = su[su["variable"].astype(str).str.startswith("AFT")]
+    for _, r in aft.iterrows():
+        filas.append(dict(vacia, **{"Variable o modelo": r["variable"],
+                                    "Resultado": "Elegida" if r["cumple_5pct"] == "Elegido" else "",
+                                    "AIC": float(r["AIC"]),
+                                    "Pendiente de Cox-Snell": float(r["pendiente_cox_snell"])}))
+    return pd.DataFrame(filas)
+
+
+def _tabla_coef(carpeta: Path) -> pd.DataFrame | None:
+    co = hoja(carpeta, "M6", "coeficientes")
+    if co is None:
+        return None
+
+    def fino(v):
+        return "" if pd.isna(v) else num(float(v), 3 if abs(v) < 1 else 2)
+    return pd.DataFrame({"Parámetro": co["parametro"],
+                         "Estimación": co["estimacion"].map(fino),
+                         "EE": co["error_estandar"].map(fino),
+                         "IC 95 %": [f"{fino(a)} a {fino(b)}" if pd.notna(a) else ""
+                                     for a, b in zip(co["ic95_inf"], co["ic95_sup"])],
+                         "p": co["p_valor"]})
+
+
 ESPECIALES = {"_calidad": _tabla_calidad, "_km": _tabla_km, "_logrank": _tabla_logrank, "_aft": _tabla_aft,
               "_actores": _tabla_actores, "_eleccion": _tabla_eleccion, "_prueba": _tabla_prueba,
-              "_identificacion": _tabla_identificacion, "_validacion": _tabla_validacion}
+              "_identificacion": _tabla_identificacion, "_validacion": _tabla_validacion,
+              "_numericas": _tabla_numericas, "_supuestos": _tabla_supuestos, "_coef": _tabla_coef}
 
 
 @dataclass
@@ -467,14 +584,16 @@ FIGURAS: list[F] = [
     F("m1_km", "M1", "1_liquidacion.png", "Liquidación acumulada desde el fin de la ejecución (Kaplan-Meier): total y por modalidad",
       "Bandas: IC 95 %. Líneas punteadas: plazos de 60 y 180 días."),
     F("m1_coxsnell", "M1", "2_diagnostico_cox_snell.png", "Residuos de Cox-Snell de las tres distribuciones AFT"),
-    F("m1_bosque", "M1", "3_modelo_factores.png", "Razones de tiempo del modelo AFT con IC 95 %",
-      "Gris: no significativo al 5 % con el IC del modelo.", alto=0.8),
+    F("m1_bosque", "M1", "3_modelo_factores.png", "Razones de tiempo del modelo AFT: IC 95 % del modelo y robusto por director",
+      "Línea gruesa: IC del modelo; línea fina con topes: IC robusto por director (bootstrap por conglomerados). "
+      "Gris: el IC robusto incluye 1, es decir, no significativo al 5 % con la inferencia que usan las conclusiones.", alto=0.8),
     F("m2_embudo", "M2", "1_embudo_sede.png", "Gráfico de embudo por sede",
       "La posición de cada sede deja su misma cola exacta Poisson-binomial; color: clase con sobredispersión."),
     F("m3_categorias", "M3", "1_categorias_pronostico_vs_observado.png",
       "Categorías de la Matriz en la prueba: pronóstico frente a observado"),
     F("m4_lorenz", "M4", "1_lorenz.png", "Curva de Lorenz: concentración del valor entre entidades y entre directores",
-      "Gini con IC 95 % por bootstrap en la hoja de resultados."),
+      "Gini con IC 95 % por bootstrap: {gini_entidades} ({gini_entidades_ic}) entre entidades y "
+      "{gini_directores} ({gini_directores_ic}) entre directores."),
     F("m5_fragilidad", "M5", "1_fragilidad.png", "Fragilidad de la red: retiro dirigido de directores frente a retiros al azar",
       "Banda: IC 95 % de percentiles de 100 retiros al azar."),
     F("m6_serie", "M6", "1_serie.png", "Valor contratado en ejecución por mes, en millones de pesos constantes",
@@ -536,11 +655,18 @@ def cifras(carpeta: Path) -> dict[str, str]:
             poner(k, lambda pref=pref: busca(pref))
     cob = hoja(carpeta, "M0", "cobertura")
     if cob is not None:
+        def _peq():
+            x = cob[(cob["sede"] != "TOTAL") & (cob["proyectos_quipu_extension"] < 300) & (cob["proyectos_quipu_extension"] > 0)].copy()
+            x["_v"] = x["con_pareja_en_hermes_IC95"].astype(str).str.extract(r"^([\d.]+)")[0].astype(float)
+            return x.sort_values("_v")
         def rango():
-            x = cob[(cob["sede"] != "TOTAL") & (cob["proyectos_quipu_extension"] < 300) & (cob["proyectos_quipu_extension"] > 0)]
-            v = x["con_pareja_en_hermes_IC95"].astype(str).str.extract(r"^([\d.]+)")[0].astype(float)
-            return f"{num(v.min(), 0)}~\\% y {num(v.max(), 0)}~\\%"
+            x = _peq()
+            return f"{num(x['_v'].min(), 0)}~\\% y {num(x['_v'].max(), 0)}~\\%"
         poner("cobertura_pequenas", rango)
+        poner("cob_min_sede", lambda: _presentar(str(_peq().iloc[0]["sede"])))
+        poner("cob_max_sede", lambda: _presentar(str(_peq().iloc[-1]["sede"])))
+        poner("cob_min", lambda: f"{num(_peq()['_v'].min(), 0)}~\\%")
+        poner("cob_max", lambda: f"{num(_peq()['_v'].max(), 0)}~\\%")
     # --- M1: tiempo hasta la liquidación
     pob = hoja(carpeta, "M1", "poblacion")
     if pob is not None:
@@ -573,7 +699,7 @@ def cifras(carpeta: Path) -> dict[str, str]:
         for k, (var, cat) in {"sa": ("Modalidad", "Servicios académicos"), "q4": ("Valor del proyecto", "Q4"),
                               "q3": ("Valor del proyecto", "Q3"), "sindato": ("Valor del proyecto", "Sin dato"),
                               "palmira": ("Sede o facultad", "PALMIRA"), "manizales": ("Sede o facultad", "MANIZALES"),
-                              "plazo60": ("Plazo normativo", "60 días"), "mas12": ("Duración de la ejecución", "Más de 12"),
+                              "plazo60": ("Plazo registrado", "60 días"), "mas12": ("Duración de la ejecución", "Más de 12"),
                               "uab": ("Origen de la propuesta", "Iniciativa de la UAB"),
                               "propia": ("Origen de la propuesta", "Iniciativa propia")}.items():
             f = _rt(mod, var, cat)
@@ -591,6 +717,7 @@ def cifras(carpeta: Path) -> dict[str, str]:
         c["ev_cen_liq"] = num(t["censurados_liquidados_en_quipu"], 0)
         c["ev_liq_act"] = num(t["liquidados_activos_en_quipu"], 0)
         c["ev_cen_liq_pct"] = _pct(t["censurados_liquidados_en_quipu"] / t["censurados"] * 100)
+        c["ev_sin_quipu"] = num(t["sin_registro_en_quipu"], 0)
     inm = hoja(carpeta, "M1", "liquidacion_inmediata")
     if inm is not None:
         for sede, k in (("Total", "inm_total"), ("PALMIRA", "inm_palmira")):
@@ -606,6 +733,8 @@ def cifras(carpeta: Path) -> dict[str, str]:
     vf = hoja(carpeta, "M1", "valor_faltante")
     if vf is not None:
         c["sin_valor"] = num(vf["sin_valor"].sum(), 0)
+        ec_n = vf.loc[vf["modalidad"].astype(str).str.startswith("Educación Continua"), "sin_valor"].sum()
+        c["sin_valor_ec_comp"] = _pct(ec_n / vf["sin_valor"].sum() * 100, 0)
         f = vf[vf["modalidad"].astype(str).str.startswith("Educación Continua")]
         if len(f):
             c["sin_valor_ec"] = _pct(f.iloc[0]["%_sin_valor"])
@@ -673,6 +802,9 @@ def cifras(carpeta: Path) -> dict[str, str]:
         if len(f):
             c["bogota_oe"] = a_espanol(str(f.iloc[0]["O/E_IC95"]))
     # --- M3: alerta temprana
+    svar = hoja(carpeta, "M3", "seleccion_variables")
+    if svar is not None:
+        c["m3a_C_conj"] = num(svar["indice_C_validacion"].max(), 3)
     sel = hoja(carpeta, "M3", "eleccion_modelo")
     if sel is not None:
         f = sel[sel["elegido"].astype(str) == "Sí"].iloc[0]
@@ -792,7 +924,8 @@ def _cifras_m6(c, carpeta, pre):
             c[pre + "m6_pandemia_p"] = _p(f["p_valor"])
             # la misma cifra como caída (sin doble negación: «una caída de 9,2 %»)
             c[pre + "m6_caida"] = num(abs((math.exp(f["estimacion"]) - 1) * 100), 1)
-            c[pre + "m6_caida_ic"] = _ic(abs((math.exp(f["ic95_sup"]) - 1) * 100), abs((math.exp(f["ic95_inf"]) - 1) * 100), 1)
+            c[pre + "m6_caida_ic"] = (f"{num(abs((math.exp(f['ic95_sup']) - 1) * 100), 1)}~\\% a "
+                                      f"{num(abs((math.exp(f['ic95_inf']) - 1) * 100), 1)}~\\%")
     re_ = hoja(carpeta, "M6", "resumen_efecto")
     if re_ is not None:
         f = re_.iloc[0]
@@ -865,6 +998,8 @@ def tabla_tex(df: pd.DataFrame, titulo: str, nota: str, etiqueta: str, fuente: s
             return None
         if np.allclose(x, np.round(x)):
             return 0
+        if "%" in str(col.name):
+            return 1
         m = x.abs().max()
         return 3 if m < 1 else (2 if m < 10 else (1 if m < 1000 else 0))
     decs = [decimales(df[c]) for c in df.columns]
@@ -875,8 +1010,15 @@ def tabla_tex(df: pd.DataFrame, titulo: str, nota: str, etiqueta: str, fuente: s
         if d is not None and isinstance(v, (int, float, np.floating)) and pd.notna(v):
             return num(float(v), d)
         return _celda(v)
-    filas = "\n".join(" & ".join(celda(v, p, d) for v, p, d in zip(fila, es_p, decs, strict=True)) + r" \\"
-                      for fila in df.itertuples(index=False))
+    n_col = len(df.columns)
+
+    def una_fila(fila) -> str:
+        if isinstance(fila[0], str) and fila[0].startswith("§ "):
+            texto = tex(_presentar(fila[0][2:]))
+            return (r"\addlinespace[2pt]\multicolumn{" + str(n_col) + r"}{@{}l}{\itshape "
+                    + texto + r"} \\*\addlinespace[1pt]")
+        return " & ".join(celda(v, p, d) for v, p, d in zip(fila, es_p, decs, strict=True)) + r" \\"
+    filas = "\n".join(una_fila(fila) for fila in df.itertuples(index=False))
     pie = f"\\textit{{Nota.}} {tex(nota)} " if nota else ""
     return (f"\\begingroup{letra}\\setlength{{\\tabcolsep}}{{4pt}}\n"
             f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}\n"
@@ -940,7 +1082,8 @@ def exportar(carpeta: Path, destino: Path = DESTINO) -> Path:
         origen = carpeta / MODULOS[f.mod] / f.archivo
         if origen.exists():
             shutil.copy(origen, figs / f"{f.clave}.png")
-            (gen / f"fig_{f.clave}.tex").write_text(figura_tex(f"{f.clave}.png", f.titulo, f.nota, f"fig:{f.clave}", fuente, f.alto),
+            nota = f.nota.format(**c) if "{" in f.nota else f.nota
+            (gen / f"fig_{f.clave}.tex").write_text(figura_tex(f"{f.clave}.png", f.titulo, nota, f"fig:{f.clave}", fuente, f.alto),
                                                     encoding="utf-8")
     return destino
 

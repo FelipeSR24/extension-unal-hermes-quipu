@@ -80,14 +80,11 @@ def paso_estructura(G: nx.Graph, gc: nx.Graph) -> list[tuple[str, object]]:
     return [
         ("Directores", len(dn)), ("Entidades", len(en)), ("Relaciones director-entidad (aristas)", G.number_of_edges()),
         ("Densidad bipartita (aristas / posibles)", f"{G.number_of_edges() / (len(dn) * len(en)):.4f}"),
-        ("Componentes conexos", nx.number_connected_components(G)),
-        ("Componente principal: % de nodos", f"{len(gc) / len(G) * 100:.1f} %"),
         ("Componente principal: % del valor", f"{valor_gc / valor * 100:.1f} %"),
         ("Entidades por director: mediana (máximo)", f"{gd.median():.0f} ({gd.max()})"),
         ("Directores con una sola entidad", f"{(gd == 1).mean() * 100:.1f} %"),
         ("Directores por entidad: mediana (máximo)", f"{ge.median():.0f} ({ge.max()})"),
         ("Entidades con un solo director", f"{(ge == 1).mean() * 100:.1f} %"),
-        ("Diámetro del componente principal (pasos)", nx.diameter(gc) if len(gc) <= 3000 else "no calculado"),
     ]
 
 

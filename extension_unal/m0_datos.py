@@ -240,11 +240,11 @@ DICCIONARIO = [
     ("dir_hist_tasa", "historial del director en Hermes",
      "(proyectos previos a tiempo + 2 p0) / (proyectos previos con resultado conocido + 2): tasa suavizada.",
      "Cuantitativa continua", "proporción", "0 a 1", "M3 (candidata)"),
-    ("director", "DOCUMENTO DIRECTOR", "Código asignado por número de proyectos (D0001 = el de más proyectos); el código no permite identificar a la persona y la correspondencia con los nombres no se escribe en ninguna salida.",
+    ("director", "DOCUMENTO DIRECTOR", "Código asignado por número de proyectos (D0001 = el de más proyectos); el código reduce el riesgo de identificación y la correspondencia con los nombres no se escribe en ninguna salida.",
      "Cualitativa nominal (identificador)", "-", "Códigos de cuatro dígitos precedidos de D", "M2, M4, M5"),
     ("entidad", "ENTIDAD CONTRATANTE (+ RUP, correcciones)", "Nombre por NIT sin dígito de verificación.",
      "Cualitativa nominal (identificador)", "-", "Nombre de la entidad (NIT)", "M2, M4, M5"),
-    ("valor ejecutado mensual", "VALOR PROYECTO; FECHA INICIO; FECHA FIN EJECUCION (Hermes); IPC del DANE",
+    ("valor contratado en ejecución", "VALOR PROYECTO; FECHA INICIO; FECHA FIN EJECUCION (Hermes); IPC del DANE",
      "Valor del proyecto / días de ejecución x días del proyecto en el mes, sumado sobre los proyectos activos; "
      "multiplicado por IPC(último mes) / IPC(mes).",
      "Cuantitativa continua (razón)", "millones de pesos constantes del último mes", ">= 0", "M6"),
@@ -287,7 +287,7 @@ def describir(b: pd.DataFrame) -> dict[str, pd.DataFrame]:
         resumen_numerico(b["valor_smmlv"], "Valor del proyecto", "SMMLV"),
         resumen_numerico(b["log10_valor_smmlv"], "log10 del valor", "log10(SMMLV)"),
         resumen_numerico(b["duracion_meses"], "Duración de la ejecución", "meses"),
-        resumen_numerico(b["plazo_dias"], "Plazo normativo", "días"),
+        resumen_numerico(b["plazo_dias"], "Plazo registrado", "días"),
         resumen_numerico(liq["dias"], "Días hasta liquidar (solo liquidados; sesgado a la baja)", "días"),
     ])
     km = KaplanMeierFitter().fit(b["dias"], b["evento"])
@@ -299,7 +299,7 @@ def describir(b: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
     cats = {"Sede": "sede", "Modalidad": "modalidad_g", "Tipo de servicio": "servicio", "Tipo de entidad": "tipo_entidad",
             "Tipo de acuerdo": "acuerdo_g", "Fuente de financiación": "fuente_g", "Origen de la propuesta": "origen_g",
-            "Valor (cuartiles)": "valor_g", "Duración": "duracion_g", "Plazo normativo": "plazo_g",
+            "Valor (cuartiles)": "valor_g", "Duración": "duracion_g", "Plazo registrado": "plazo_g",
             "Año de fin de la ejecución": "anio_g", "Liquidado al corte": "evento_txt"}
     b["plazo_g"] = np.where(b["plazo_dias"] <= 90, "60 días (sin entidad)", "6 meses (con entidad)")
     b["anio_g"] = b["fecha_fin_ejecucion"].dt.year.astype(int).astype(str)
@@ -346,7 +346,7 @@ def lectura_descriptivo(desc: dict) -> str:
                        n.loc["Días hasta liquidar (Kaplan-Meier, con censurados)"])
     c = desc["categoricas"]
     mod = "; ".join(f"{r.categoria} {r._4:.0f} %" for r in c[c["variable"] == "Modalidad"].itertuples())
-    pl = "; ".join(f"{r.categoria} {r._4:.0f} %" for r in c[c["variable"] == "Plazo normativo"].itertuples())
+    pl = "; ".join(f"{r.categoria} {r._4:.0f} %" for r in c[c["variable"] == "Plazo registrado"].itertuples())
     return f"""
 7. ANÁLISIS DESCRIPTIVO DE LA POBLACIÓN DE ANÁLISIS (hojas diccionario_variables y descriptivo; figura 1)
 - Población: {len(b)} proyectos establecidos que terminaron ejecución desde 2018 (la misma de M1, M2 y M3).
@@ -357,7 +357,7 @@ def lectura_descriptivo(desc: dict) -> str:
   errores, sino la cola natural de una variable monetaria. Por eso se usa la mediana, la escala
   logarítmica o los cuartiles (valor_g), y no la media. Faltante (0 o 1 peso): {v['%_faltantes']:.0f} %.
 - Duración: mediana {dur['mediana']:.1f} meses (RIC {dur['Q1']:.1f} a {dur['Q3']:.1f}); asimetría {dur['asimetria']:.1f}.
-- Modalidad: {mod}. Plazo normativo: {pl}.
+- Modalidad: {mod}. Plazo registrado: {pl}.
 - Tiempo hasta liquidar: entre los liquidados la mediana es {liq['mediana']:.0f} días; con Kaplan-Meier, que usa
   también a los {int((b['evento'] == 0).sum())} no liquidados, es {km['mediana']:.0f} días. La diferencia muestra por qué se usa
   análisis de supervivencia.
