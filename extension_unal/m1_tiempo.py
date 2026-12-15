@@ -1,4 +1,4 @@
-"""M3. Análisis de supervivencia: tiempo desde el fin de la ejecución hasta la liquidación.
+"""M1. Tiempo hasta la liquidación: análisis de supervivencia desde el fin de la ejecución.
 
 Diseño
 - Población: proyectos Hermes que terminaron ejecución entre 2018-01-01 y la fecha de corte
@@ -8,19 +8,18 @@ Diseño
 - Evento: proyecto liquidado. Censura: no liquidado al corte (se sabe que lleva al menos t días).
 - Plazo normativo: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (columnas de Hermes): 60 días sin
   contrato (abiertos al público) o 6 meses con entidad contratante; 180 días si falta.
-- Semáforo de liquidación: categoría (escala de liquidación Quipu) en la que termina liquidándose cada
-  proyecto, estimada con Kaplan-Meier sobre los días después del plazo.
 
 Métodos
 - Kaplan-Meier: curva de liquidación acumulada (1 - S(t)), mediana con IC 95 %.
 - Prueba log-rank: igualdad de curvas entre grupos.
 - Cumplimiento del plazo: proporción liquidada a tiempo entre proyectos cuyo plazo ya venció
   (no hay censura en esa proporción), con IC de Wilson.
-- Modelo multivariable: primero se verifica con un modelo de Cox el supuesto de riesgos
-  proporcionales (residuos de Schoenfeld). Si no se cumple, se usa un modelo de tiempo de falla
-  acelerado (AFT), que no lo requiere; la distribución (Weibull, log-normal o log-logística) se
-  elige por AIC. Sus coeficientes se leen como razones de tiempo: TR = 1,5 significa que el grupo
-  tarda 1,5 veces lo que tarda la referencia.
+- Modelo multivariable: el modelo de Cox se ajusta solo para verificar el supuesto de riesgos
+  proporcionales (residuos de Schoenfeld, prueba de Grambsch-Therneau). Como no se cumple, se usa
+  un modelo de tiempo de falla acelerado (AFT), que no lo requiere; la distribución (Weibull,
+  log-normal o log-logística) se elige por AIC. Sus coeficientes se leen como razones de tiempo:
+  TR = 1,5 significa que el grupo tarda 1,5 veces lo que tarda la referencia. Los IC robustos por
+  director salen de un bootstrap por conglomerados.
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ from lifelines.utils import median_survival_times  # noqa: E402
 
 from .estadistica import wilson
 from .m0_datos import DatosIntegrados
-from .base import CORTAS, DIAS_MES, distribucion_km, plazo_dias
+from .base import DIAS_MES, plazo_dias
 from .base import SMMLV
 
 INICIO_COHORTE = pd.Timestamp("2018-01-01")
@@ -49,7 +48,6 @@ ANIO_REFERENCIA = 2022   # centro de la variable año de fin
 DESCRIPCIONES = {
     "poblacion": "Cómo se construyó la población: incluidos, eventos, censurados y exclusiones.",
     "curvas": "Por grupo: proyectos, liquidados, mediana de días hasta la liquidación (IC 95 %) y proporción liquidada a 6, 12 y 24 meses.",
-    "semaforo": "Categoría del semáforo de liquidación (escala de liquidación Quipu) en la que terminan liquidándose los proyectos (Kaplan-Meier).",
     "plazo": "Por grupo: proporción liquidada dentro del plazo normativo entre proyectos cuyo plazo ya venció (IC 95 %).",
     "logrank": "Pruebas log-rank: ¿las curvas de liquidación son iguales entre grupos?",
     "supuestos": ("Prueba de riesgos proporcionales del modelo de Cox (residuos de Schoenfeld), comparación de "
@@ -106,9 +104,7 @@ def construir_poblacion(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]
     mod = h["modalidad"].fillna("Otra")
     h["modalidad_g"] = np.select([mod.str.startswith("Educación Continua"), mod.str.startswith("Servicios Académicos")],
                                  ["Educación continua", "Servicios académicos"], "Otras modalidades")
-    h["unidad"] = h["sede"] if d.sede is None else h["facultad"].fillna("Sin facultad")
-    h["unidad"] = _agrupar(h["unidad"], MIN_GRUPO if d.sede is None else 30,
-                           "Otras sedes" if d.sede is None else "Otras facultades")
+    h["unidad"] = _agrupar(h["sede"], MIN_GRUPO, "Otras sedes")
     # Valor en salarios mínimos del año de inicio, para comparar proyectos de años distintos
     h["valor_smmlv"] = h["valor_proyecto"].where(h["valor_proyecto"] > 1) / h["fecha_inicio"].dt.year.map(SMMLV)
     v = h["valor_smmlv"]
@@ -230,17 +226,6 @@ def ajustar_cox(df: pd.DataFrame, variables: list[str]):
     return cph, X, mapa, sup
 
 
-def tabla_cox(cph, mapa) -> pd.DataFrame:
-    s = cph.summary
-    t = pd.DataFrame({
-        "variable": [mapa[c][0] for c in s.index], "categoria": [mapa[c][1] for c in s.index],
-        "HR": s["exp(coef)"].values, "ic95_inf": s["exp(coef) lower 95%"].values,
-        "ic95_sup": s["exp(coef) upper 95%"].values, "p_valor": s["p"].values})
-    t["lectura"] = np.where(t["p_valor"] >= 0.05, "Sin diferencia significativa",
-                            np.where(t["HR"] > 1, "Se liquida más rápido", "Se liquida más lento"))
-    return t
-
-
 def cox_snell(modelo, datos: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """Residuos de Cox-Snell r_i = H(t_i | x_i) = -log S(t_i | x_i) (Collett, 2015, sec. 7.2;
     Klein y Moeschberger, 2003, sec. 11.2). Si el modelo (distribución y efectos) es correcto, los r_i
@@ -306,13 +291,14 @@ def ajustar_aft(X: pd.DataFrame, mapa: dict):
 # Calidad del evento, exclusiones, RMST, robustez y sensibilidad
 # ----------------------------------------------------------------------------
 
-FECHA_QUIPU = pd.Timestamp("2026-03-11")   # fecha de los archivos de Quipu (nombre del archivo)
+FECHA_QUIPU = pd.Timestamp("2026-11-03")   # exportación de Quipu: nombre 20260311 = año-día-mes;
+                                           # coincide con la fecha máxima de creación en el archivo
 
 
 def paso_evento(df: pd.DataFrame) -> pd.DataFrame:
     """Concordancia del evento con Quipu, por sede. El evento del análisis es el de Hermes (base
-    principal); Quipu solo sirve para dimensionar la discrepancia. Como Quipu se exportó el
-    11-mar-2026, un proyecto liquidado en Hermes después de esa fecha aún figura ACTIVO en Quipu."""
+    principal); Quipu solo sirve para dimensionar la discrepancia. Quipu se exportó el 3-nov-2026,
+    un día antes del corte, así que la discrepancia no se explica por desfase entre descargas."""
     filas = []
     for sede, g in [("Total", df), *sorted(df.groupby("sede"), key=lambda x: -len(x[1]))]:
         cen, liq = g[g["evento"] == 0], g[g["evento"] == 1]
@@ -320,7 +306,7 @@ def paso_evento(df: pd.DataFrame) -> pd.DataFrame:
         filas.append({"sede": sede, "censurados": len(cen),
                       "censurados_liquidados_en_quipu": int((cen["q_estado"] == "LIQUIDADO").sum()),
                       "liquidados": len(liq), "liquidados_activos_en_quipu": len(b),
-                      "de_ellos_liquidados_despues_del_11_03_2026": int((b["fecha_liquidacion"] > FECHA_QUIPU).sum()),
+                      "de_ellos_liquidados_despues_de_exportar_quipu": int((b["fecha_liquidacion"] > FECHA_QUIPU).sum()),
                       "sin_registro_en_quipu": int(g["q_estado"].isna().sum())})
     return pd.DataFrame(filas)
 
@@ -342,53 +328,6 @@ def paso_exclusiones(df: pd.DataFrame, pob: pd.DataFrame) -> tuple[pd.DataFrame,
                       "porcentaje_IC95": f"{p * 100:.1f} % ({li * 100:.1f} a {ls * 100:.1f})",
                       "excluidos_por_fechas": int((ex["sede"] == sede).sum()) if sede != "Total" else len(ex)})
     return tab, pd.DataFrame(filas)
-
-
-def rmst_km(t: np.ndarray, e: np.ndarray, tau: float) -> tuple[float, float]:
-    """RMST = integral de 0 a tau de S(t) (Kaplan-Meier) y la varianza de su estimador por el método
-    de Greenwood: Var = suma_j A_j^2 d_j / [n_j (n_j - d_j)], con A_j = integral de t_j a tau de S
-    (Klein y Moeschberger, 2003, sec. 4.5)."""
-    tiempos = np.unique(t[(e == 1) & (t <= tau)])
-    n = np.array([(t >= u).sum() for u in tiempos], float)
-    d = np.array([((t == u) & (e == 1)).sum() for u in tiempos], float)
-    S = np.cumprod(1 - d / n)
-    bordes = np.r_[0.0, tiempos, tau]
-    escalones = np.r_[1.0, S]                       # S en cada intervalo [bordes_k, bordes_k+1)
-    areas = escalones * np.diff(bordes)
-    mu = float(areas.sum())
-    A = np.cumsum(areas[::-1])[::-1][1:]            # área desde cada t_j hasta tau
-    ok = n > d
-    var = float(np.sum(A[ok] ** 2 * d[ok] / (n[ok] * (n[ok] - d[ok]))))
-    return mu, var
-
-
-def paso_rmst(df: pd.DataFrame, meses=(12, 24)) -> pd.DataFrame:
-    """Tiempo medio restringido sin liquidar (RMST, Royston y Parmar, 2013): área bajo S(t) hasta tau.
-    Se compara cada grupo con la referencia; la varianza de la diferencia es la suma de las
-    varianzas (grupos independientes). Útil cuando las curvas se cruzan y la mediana no resume."""
-    from scipy.stats import norm
-    filas = []
-    for col, nombre in (("modalidad_g", "Modalidad"), ("plazo_g", "Plazo normativo"), ("unidad", "Sede o facultad")):
-        grupos = df[col].value_counts()
-        ref = REFERENCIAS.get(col) if REFERENCIAS.get(col) in grupos.index else grupos.index[0]
-        for m in meses:
-            tau = m * DIAS_MES
-            est = {}
-            for g, sub in df.groupby(col):
-                est[g] = rmst_km(sub["dias"].to_numpy(float), sub["evento"].to_numpy(int), tau)
-            for g, (mu, var) in est.items():
-                fila = {"variable": nombre, "grupo": g, "horizonte_meses": m, "proyectos": int(grupos[g]),
-                        "rmst_dias": mu, "rmst_ic95": f"{mu - 1.96 * var ** .5:.0f} a {mu + 1.96 * var ** .5:.0f}"}
-                if g == ref:
-                    fila.update(diferencia_vs_referencia_dias=0.0, diferencia_ic95="referencia", p_valor=np.nan)
-                else:
-                    dif = mu - est[ref][0]
-                    ee = (var + est[ref][1]) ** .5
-                    fila.update(diferencia_vs_referencia_dias=dif,
-                                diferencia_ic95=f"{dif - 1.96 * ee:.0f} a {dif + 1.96 * ee:.0f}",
-                                p_valor=2 * norm.sf(abs(dif) / ee))
-                filas.append(fila)
-    return pd.DataFrame(filas)
 
 
 def _logrank_componentes(t, e, g, niveles):
@@ -442,29 +381,12 @@ def paso_logrank_estratificado(df: pd.DataFrame) -> pd.DataFrame:
 ESTADOS = {"3. Liquidación - Liquidado": "Liquidado", "2. Ejecución -": "En ejecución", "3. Liquidación -": "En liquidación"}
 
 
-def paso_descriptivo(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Frecuencias de la población de M3 por variable, con liquidados y censurados, y censurados
-    por año de fin y sede (dónde se concentra la información incompleta)."""
-    from .m1_capacidades import tipo_entidad
+def paso_censurados(df: pd.DataFrame) -> pd.DataFrame:
+    """Censurados por año de fin de la ejecución y sede: dónde se concentra la información incompleta."""
     x = df.copy()
-    x["tipo_entidad"] = tipo_entidad(x["orden_entidad"], x["tipologia_ecp"])
-    x["estado"] = x["estado_hermes"].map(ESTADOS).fillna("Otro")
-    x["modalidad_txt"] = x["modalidad"].fillna("Sin dato").str.split(" - ").str[0]
-    variables = [("modalidad_txt", "Modalidad"), ("sede", "Sede"), ("plazo_g", "Plazo registrado"),
-                 ("origen_propuesta", "Origen de la propuesta"), ("tipo_entidad", "Tipo de entidad"),
-                 ("anio_g", "Año de fin de la ejecución"), ("estado", "Estado en Hermes al corte")]
-    filas = []
-    for col, nombre in variables:
-        v = x[col].fillna("Sin dato")
-        orden = sorted(v.unique()) if col == "anio_g" else v.value_counts().index
-        for cat in orden:
-            m = v == cat
-            filas.append({"variable": nombre, "categoria": cat, "proyectos": int(m.sum()),
-                          "%": round(m.mean() * 100, 1), "liquidados": int(x.loc[m, "evento"].sum()),
-                          "censurados": int((x.loc[m, "evento"] == 0).sum())})
     cen = pd.crosstab(x["anio_g"], x["sede"], values=1 - x["evento"], aggfunc="sum", margins=True,
                       margins_name="Total").fillna(0).astype(int)
-    return pd.DataFrame(filas), cen.reset_index().rename(columns={"anio_g": "año de fin"})
+    return cen.reset_index().rename(columns={"anio_g": "año de fin"})
 
 
 def cruce_modalidad_plazo(df: pd.DataFrame) -> pd.DataFrame:
@@ -476,25 +398,13 @@ def cruce_modalidad_plazo(df: pd.DataFrame) -> pd.DataFrame:
 def robustez_director(df: pd.DataFrame, X: pd.DataFrame, mapa: dict, tmod: pd.DataFrame, tipo: str,
                       B: int = 200, semilla: int = 2026) -> pd.DataFrame:
     """Errores estándar que reconocen que los proyectos de un mismo director no son independientes.
-    Cox: estimador sándwich robusto por conglomerado (Lin y Wei, 1989). AFT: bootstrap por
-    conglomerados (se remuestrean directores completos; Cameron y Miller, 2015), IC de percentiles."""
+    AFT: bootstrap por conglomerados (se remuestrean directores completos; Cameron y Miller, 2015),
+    IC de percentiles."""
     from joblib import Parallel, delayed
     cl = df.loc[X.index, "documento_director"].fillna("sin_director_" + X.index.astype(str).to_series(index=X.index))
     dist = {"AFT Log-logística": LogLogisticAFTFitter, "AFT Weibull": WeibullAFTFitter,
             "AFT Log-normal": LogNormalAFTFitter}
     filas = []
-    # Cox robusto (comparación de HR)
-    Xc = X.copy(); Xc["_cl"] = cl.values
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        cr = CoxPHFitter().fit(Xc, duration_col="dias", event_col="evento", cluster_col="_cl")
-        cn = CoxPHFitter().fit(X, duration_col="dias", event_col="evento")
-    for c in cr.summary.index:
-        filas.append({"modelo": "Cox", "variable": mapa[c][0], "categoria": mapa[c][1],
-                      "estimacion": cn.summary.loc[c, "exp(coef)"],
-                      "ic95_modelo": f"{cn.summary.loc[c, 'exp(coef) lower 95%']:.2f} a {cn.summary.loc[c, 'exp(coef) upper 95%']:.2f}",
-                      "ic95_robusto_director": f"{cr.summary.loc[c, 'exp(coef) lower 95%']:.2f} a {cr.summary.loc[c, 'exp(coef) upper 95%']:.2f}",
-                      "p_robusto": cr.summary.loc[c, "p"]})
     if tipo in dist:
         clase = dist[tipo]
         datos = X.copy(); datos["dias"] = datos["dias"] + 1
@@ -548,35 +458,23 @@ def paso_sin_valor(df: pd.DataFrame, tmod: pd.DataFrame, tipo: str) -> tuple[pd.
     return por_mod, comp
 
 
-def fig_loglogistica(df: pd.DataFrame):
-    """Diagnóstico del AFT log-logístico. Si T es log-logística, log[(1-S)/S] es lineal en log t y,
-    con el modelo AFT, las rectas de los grupos son paralelas (Collett, 2015, sec. 6.4). Panel
-    derecho: curva ajustada por grupo frente a Kaplan-Meier."""
-    from lifelines import LogLogisticFitter
-    plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})
-    fig, axs = plt.subplots(1, 2, figsize=(10, 4))
-    for nombre, g in sorted(df.groupby("plazo_g"), key=lambda x: -len(x[1])):
-        km = KaplanMeierFitter().fit(g["dias"] + 1, g["evento"])
-        sf = km.survival_function_.iloc[:, 0]
-        sf = sf[(sf > 0.02) & (sf < 0.98)]
-        axs[0].plot(np.log(sf.index), np.log((1 - sf) / sf), lw=1.3, label=nombre)
-        ll = LogLogisticFitter().fit(g["dias"] + 1, g["evento"])
-        t = np.linspace(1, 60 * DIAS_MES, 300)
-        l = axs[1].step(km.survival_function_.index / DIAS_MES, (1 - km.survival_function_.iloc[:, 0]) * 100,
-                        where="post", lw=1.2, label=f"{nombre}: Kaplan-Meier")[0]
-        axs[1].plot(t / DIAS_MES, (1 - ll.survival_function_at_times(t)) * 100, ls="--", color=l.get_color(),
-                    lw=1.2, label=f"{nombre}: log-logística")
-    axs[0].set_xlabel("log(días desde el fin de la ejecución)")
-    axs[0].set_ylabel("log[(1 - S(t)) / S(t)]")
-    axs[0].set_title("Linealidad y paralelismo (log-logística)", fontsize=9)
-    axs[1].set_xlim(0, 60); axs[1].set_ylim(0, 100)
-    axs[1].set_xlabel("Meses desde el fin de la ejecución")
-    axs[1].set_ylabel("% de proyectos liquidados")
-    axs[1].set_title("Ajuste log-logístico frente a Kaplan-Meier", fontsize=9)
-    for a in axs:
-        a.grid(alpha=0.3); a.legend(frameon=False, fontsize=7)
-    fig.tight_layout()
-    return fig
+def diag_loglogistica(df: pd.DataFrame) -> pd.DataFrame:
+    """Diagnóstico del AFT log-logístico por grupo. Si T es log-logística, log[(1-S)/S] es lineal
+    en log t y, con el modelo AFT, las rectas de los grupos son paralelas (Collett, 2015, sec. 6.4).
+    Para cada grupo de plazo y de modalidad: pendiente y R2 de la recta ajustada a los puntos de
+    Kaplan-Meier con 0,02 < S < 0,98. R2 alto = lineal; pendientes parecidas = paralelas."""
+    filas = []
+    for col, nombre in (("plazo_g", "Plazo registrado"), ("modalidad_g", "Modalidad")):
+        for g, sub in sorted(df.groupby(col), key=lambda x: -len(x[1])):
+            km = KaplanMeierFitter().fit(sub["dias"] + 1, sub["evento"])
+            sf = km.survival_function_.iloc[:, 0]
+            sf = sf[(sf > 0.02) & (sf < 0.98)]
+            x, y = np.log(sf.index.to_numpy(float)), np.log((1 - sf) / sf)
+            b, a = np.polyfit(x, y, 1)
+            r2 = 1 - np.sum((y - (a + b * x)) ** 2) / np.sum((y - y.mean()) ** 2)
+            filas.append({"variable": nombre, "grupo": g, "proyectos": len(sub),
+                          "pendiente": round(float(b), 3), "R2": round(float(r2), 4)})
+    return pd.DataFrame(filas)
 
 
 # ----------------------------------------------------------------------------
@@ -604,15 +502,12 @@ def _curvas(ax, df, grupo, titulo, plazos=True):
     ax.legend(frameon=False, fontsize=7, loc="lower right")
 
 
-GRAFICOS_KM = [(None, "Liquidación acumulada (Kaplan-Meier)"), ("modalidad_g", "Por modalidad"),
-               ("unidad", "Por sede o facultad")]
-
-
-def fig_curvas(df: pd.DataFrame, grupo: str | None, titulo: str):
-    """Curva de liquidación acumulada (1 - Kaplan-Meier), total o por grupo."""
+def fig_curvas(df: pd.DataFrame):
+    """Curva de liquidación acumulada (1 - Kaplan-Meier): total y por modalidad, en una sola figura."""
     plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
-    fig, ax = plt.subplots(figsize=(8, 4))
-    _curvas(ax, df, grupo, titulo)
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4.2))
+    _curvas(axs[0], df, None, "Total")
+    _curvas(axs[1], df, "modalidad_g", "Por modalidad")
     fig.tight_layout()
     return fig
 
@@ -682,20 +577,15 @@ def _guardar(fig, ruta: Path) -> Path:
 
 def _figuras(carpeta: Path, df, tmod, tipo) -> list[Path]:
     carpeta.mkdir(parents=True, exist_ok=True)
-    rutas = []
-    for i, (grupo, titulo) in enumerate(GRAFICOS_KM, start=1):
-        if grupo and df[grupo].nunique() < 2:
-            continue
-        nombre = f"{i}_liquidacion_{'total' if grupo is None else grupo}.png"
-        rutas.append(_guardar(fig_curvas(df, grupo, titulo), carpeta / nombre))
-    rutas.append(_guardar(fig_modelo(tmod, tipo), carpeta / "4_modelo_factores.png"))
+    rutas = [_guardar(fig_curvas(df), carpeta / "1_liquidacion.png")]
     if "cox_snell" in tmod.attrs:
-        rutas.append(_guardar(fig_cox_snell(tmod.attrs["cox_snell"], tipo), carpeta / "5_diagnostico_cox_snell.png"))
+        rutas.append(_guardar(fig_cox_snell(tmod.attrs["cox_snell"], tipo), carpeta / "2_diagnostico_cox_snell.png"))
+    rutas.append(_guardar(fig_modelo(tmod, tipo), carpeta / "3_modelo_factores.png"))
     return rutas
 
 
 # ----------------------------------------------------------------------------
-# Ejecución por pasos (los mismos que usa el cuaderno notebooks/M3_supervivencia.py)
+# Ejecución por pasos (los mismos que usa el cuaderno notebooks/M1_tiempo.py)
 # ----------------------------------------------------------------------------
 
 VARIABLES_LOGRANK = {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "valor_g": "Valor del proyecto",
@@ -703,185 +593,120 @@ VARIABLES_LOGRANK = {"modalidad_g": "Modalidad", "unidad": "Sede o facultad", "v
 
 
 def paso_curvas(df: pd.DataFrame) -> pd.DataFrame:
-    """Mediana de Kaplan-Meier y porcentaje liquidado a 6, 12 y 24 meses: total, por modalidad y por unidad."""
+    """Mediana de Kaplan-Meier y porcentaje liquidado a 6, 12 y 24 meses: total y por modalidad."""
     c = pd.concat([resumen_km(df, None).assign(variable="Total"),
-                   resumen_km(df, "modalidad_g").assign(variable="Modalidad"),
-                   resumen_km(df, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
+                   resumen_km(df, "modalidad_g").assign(variable="Modalidad")], ignore_index=True)
     return c[["variable"] + [x for x in c.columns if x != "variable"]]
 
 
 def paso_plazo(df: pd.DataFrame, corte) -> pd.DataFrame:
-    """Proporción liquidada dentro del plazo normativo (Wilson): total, por modalidad y por unidad."""
+    """Proporción liquidada dentro del plazo registrado (Wilson): total y por modalidad."""
     p = pd.concat([cumplimiento_plazo(df, corte, None).assign(variable="Total"),
-                   cumplimiento_plazo(df, corte, "modalidad_g").assign(variable="Modalidad"),
-                   cumplimiento_plazo(df, corte, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
+                   cumplimiento_plazo(df, corte, "modalidad_g").assign(variable="Modalidad")], ignore_index=True)
     return p[["variable"] + [x for x in p.columns if x != "variable"]]
 
 
-def paso_semaforo(df: pd.DataFrame) -> pd.DataFrame:
-    """Categoría del semáforo de liquidación en la que terminan liquidándose los proyectos: total, por
-    modalidad y por unidad (Kaplan-Meier sobre los días después del plazo normativo)."""
-    t = pd.concat([distribucion_km(df).assign(variable="Total"),
-                   distribucion_km(df, "modalidad_g").assign(variable="Modalidad"),
-                   distribucion_km(df, "unidad").assign(variable="Sede o facultad")], ignore_index=True)
-    return t[["variable"] + [x for x in t.columns if x != "variable"]]
-
-
 @dataclass
-class ModeloM3:
-    tabla: pd.DataFrame      # coeficientes (TR o HR) con IC 95 %
-    tipo: str                # 'Cox' o 'AFT <distribución>'
-    supuestos: pd.DataFrame  # prueba de Schoenfeld y, si aplica, AIC de las distribuciones AFT
+class Modelo:
+    tabla: pd.DataFrame      # razones de tiempo con IC 95 %
+    tipo: str                # 'AFT <distribución>'
+    supuestos: pd.DataFrame  # prueba de Schoenfeld y AIC de las distribuciones AFT
     cumple_ph: bool
     concordancia: float
     X: pd.DataFrame | None = None
     mapa: dict | None = None
 
 
-def paso_modelo(df: pd.DataFrame) -> ModeloM3:
-    """Paso 1: Cox y prueba de riesgos proporcionales (Schoenfeld).
-    Paso 2: si el supuesto no se cumple, modelo AFT con la distribución de menor AIC."""
+def paso_modelo(df: pd.DataFrame) -> Modelo:
+    """Paso 1: Cox solo para la prueba de riesgos proporcionales (Grambsch-Therneau sobre los
+    residuos de Schoenfeld). Paso 2: modelo AFT con la distribución de menor AIC."""
     variables = [v for v in ["modalidad_g", "unidad", "valor_g", "duracion_g", "origen_g", "anio_fin", "plazo_g"]
                  if df[v].nunique() > 1]
     cph, X, mapa, sup = ajustar_cox(df, variables)
     cumple_ph = bool((sup["cumple_5pct"] == "Sí").all())
     sup = sup.drop(columns="clave").assign(prueba="Riesgos proporcionales (Schoenfeld)")
-    if cumple_ph:
-        return ModeloM3(tabla_cox(cph, mapa), "Cox", sup, True, cph.concordance_index_, X, mapa)
     tmod, tipo, aics, conc = ajustar_aft(X, mapa)
-    return ModeloM3(tmod, tipo, pd.concat([sup, aics], ignore_index=True), False, conc, X, mapa)
+    return Modelo(tmod, tipo, pd.concat([sup, aics], ignore_index=True), cumple_ph, conc, X, mapa)
 
 
 def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
     df, pob = construir_poblacion(d)
     curvas = paso_curvas(df)
     plazo = paso_plazo(df, d.fecha_corte)
-    sem = paso_semaforo(df)
     lr = logrank(df, VARIABLES_LOGRANK)
     m = paso_modelo(df)
     figuras = _figuras(carpeta, df, m.tabla, m.tipo)
-    figuras.append(_guardar(fig_loglogistica(df), carpeta / "6_diagnostico_loglogistica.png"))
     excl_mod, rapidas = paso_exclusiones(df, pob)
     sin_valor, sens_valor = paso_sin_valor(df, m.tabla, m.tipo)
     mediana_liq = float(df.loc[df["evento"] == 1, "dias"].median())
     pob.loc[len(pob)] = ["Mediana de días entre los liquidados (sin censura)", mediana_liq]
-    tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "semaforo": sem, "logrank": lr,
+    tablas = {"poblacion": pob, "curvas": curvas, "plazo": plazo, "logrank": lr,
               "supuestos": m.supuestos, "modelo": m.tabla,
-              "rmst": paso_rmst(df), "modalidad_x_plazo": cruce_modalidad_plazo(df),
+              "modalidad_x_plazo": cruce_modalidad_plazo(df),
               "logrank_estratificado": paso_logrank_estratificado(df),
-              "descriptivo": paso_descriptivo(df),
+              "diagnostico_loglog": diag_loglogistica(df),
+              "censurados": paso_censurados(df),
               "ajuste": pd.DataFrame([{"modelo": m.tipo, "indice_C": m.concordancia,
                                        "riesgos_proporcionales": "Sí" if m.cumple_ph else "No"}]),
               "robustez_director": robustez_director(df, m.X, m.mapa, m.tabla, m.tipo),
               "valor_faltante": sin_valor, "sensibilidad_valor": sens_valor,
               "evento_quipu": paso_evento(df), "excluidos": excl_mod, "liquidacion_inmediata": rapidas}
-    lectura = _lectura(d, pob, curvas, plazo, lr, m.tabla, m.supuestos, m.tipo, m.cumple_ph, m.concordancia, sem)
+    lectura = _lectura(d, pob, curvas, plazo, lr, m.tabla, m.supuestos, m.tipo, m.cumple_ph, m.concordancia)
     return Resultado(tablas, figuras, lectura)
 
 
-def _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc, sem=None) -> str:
-    st = sem[sem["variable"] == "Total"].iloc[0] if sem is not None else None
-    semtxt = "; ".join(f"{c} {st[c + '_%']:.0f} %" for c in CORTAS) + "." if st is not None else ""
+def _lectura(d, pob, curvas, plazo, lr, tmod, sup, tipo, cumple_ph, conc) -> str:
     v = dict(pob.values)
     tot = curvas[curvas["variable"] == "Total"].iloc[0]
     pt = plazo[plazo["variable"] == "Total"].iloc[0]
-    sede = d.sede or "toda la universidad"
     mod = curvas[curvas["variable"] == "Modalidad"]
-    uni = curvas[curvas["variable"] == "Sede o facultad"].sort_values("mediana_dias")
     lineas_mod = "\n".join(f"  - {r['grupo']}: mediana {r['mediana_dias']:.0f} días (IC 95 %: {r['mediana_ic95']}); "
                            f"liquidado a los 12 meses: {r['liquidado_12m_%']:.0f} %" for _, r in mod.iterrows())
-    rapido, lento = uni.iloc[0], uni.iloc[-1]
-    col = "HR" if tipo == "Cox" else "razon_de_tiempo"
+    col = "razon_de_tiempo"
     sig = tmod[(tmod["p_valor"] < 0.05) & ~tmod["categoria"].str.startswith("Sin dato")]
-    lento_cond = (sig[col] < 1) if tipo == "Cox" else (sig[col] > 1)
-    mas_lento = sig[lento_cond].sort_values(col, ascending=(tipo == "Cox"))
-    mas_rapido = sig[~lento_cond].sort_values(col, ascending=(tipo != "Cox"))
-    sigla = "HR" if tipo == "Cox" else "TR"
+    mas_lento = sig[sig[col] > 1].sort_values(col, ascending=False)
+    mas_rapido = sig[sig[col] <= 1].sort_values(col)
 
     def fmt(t):
         if t.empty:
             return "  - Ninguno"
-        return "\n".join(f"  - {r['variable']}{', ' + r['categoria'] if r['categoria'] else ''}: {sigla} = {r[col]:.2f} "
+        return "\n".join(f"  - {r['variable']}{', ' + r['categoria'] if r['categoria'] else ''}: TR = {r[col]:.2f} "
                          f"(IC 95 %: {r['ic95_inf']:.2f} a {r['ic95_sup']:.2f})" for _, r in t.iterrows())
     lr_txt = "\n".join(f"  - {r['variable']}: chi2 = {r['chi2']:.1f}, gl = {r['gl']}, p = {r['p_valor']:.4f}. "
                        f"{r['conclusion_5pct']}." for _, r in lr.iterrows())
     ph = sup[sup["prueba"].str.startswith("Riesgos")]
     no_cumple = ", ".join(ph.loc[ph["cumple_5pct"] == "No", "variable"].str.lower())
-    explicacion_modelo = (
-        "- Primero se ajustó un modelo de Cox y se verificó su supuesto de riesgos proporcionales\n"
-        "  (el efecto de cada factor es constante en el tiempo) con los residuos de Schoenfeld.\n")
-    if cumple_ph:
-        explicacion_modelo += ("  Se cumple, así que se usa el modelo de Cox. "
-                               "HR > 1: se liquida más rápido que la referencia.")
-    else:
-        explicacion_modelo += (f"  No se cumple para: {no_cumple}. Es decir, el efecto de esos factores "
-                               "cambia a lo largo del tiempo\n")
-        if "modalidad" in no_cumple:
-            explicacion_modelo += ("  (esperable en la modalidad: sus plazos son distintos, 60 o 180 días, "
-                                   "y las curvas se cruzan).\n")
-        explicacion_modelo += (
-            f"- Por eso se usa un modelo de tiempo de falla acelerado ({tipo}, elegido por menor AIC entre\n"
-            "  Weibull, log-normal y log-logístico), que no necesita ese supuesto.\n"
-            "  TR (razón de tiempo) = cuántas veces tarda el grupo frente a la referencia, con los demás\n"
-            "  factores constantes. TR = 1,40 significa que tarda 40 % más; TR = 0,60, que tarda 40 % menos.")
-        aic = sup[sup["prueba"].str.startswith("AIC")]
-        if "pendiente_cox_snell" in aic:
-            el = aic[aic["cumple_5pct"] == "Elegido"].iloc[0]
-            explicacion_modelo += (
-                "\n- Supuesto del AFT: que la distribución elegida describa bien los tiempos. Se verifica con los\n"
-                "  residuos de Cox-Snell (figura 5): si el modelo es correcto, su riesgo acumulado sigue la recta\n"
-                f"  de pendiente 1. Pendiente de la distribución elegida: {el['pendiente_cox_snell']:.2f} ("
-                + ", ".join(f"{v.replace('AFT ', '')} {p_:.2f}" for v, p_ in zip(aic['variable'], aic['pendiente_cox_snell']))
-                + ").\n  " + ("El ajuste es aceptable." if abs(el['pendiente_cox_snell'] - 1) <= 0.1 else
-                              "Hay desajuste: leer las razones de tiempo como efectos promedio aproximados."))
-    return f"""M3 SUPERVIVENCIA - LECTURA DE RESULTADOS
-Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
+    aic = sup[sup["prueba"].str.startswith("AIC")]
+    el = aic[aic["cumple_5pct"] == "Elegido"].iloc[0]
+    return f"""M1 TIEMPO HASTA LA LIQUIDACIÓN - LECTURA DE RESULTADOS
+Corte de datos: {d.fecha_corte.date()}.
 
 1. PREGUNTA
 ¿Cuánto tarda un proyecto en liquidarse después de terminar su ejecución, y qué lo hace más lento?
 
-2. POBLACIÓN Y POR QUÉ SE USA SUPERVIVENCIA (hoja poblacion)
-- Se analizan {v['Sin fechas inconsistentes (liquidación antes del fin)']} proyectos establecidos (en ejecución, en liquidación o liquidados;
-  sin formulación ni no vigentes) que terminaron ejecución desde {INICIO_COHORTE.date()}: {v['Liquidados (evento)']} ya se
-  liquidaron y {v['No liquidados al corte (censurados)']} no (datos censurados: se sabe que llevan al menos tantos días sin liquidarse).
-- Un promedio simple de días solo con los liquidados subestimaría el tiempo real, porque deja por
-  fuera justo a los proyectos más lentos. Kaplan-Meier y los modelos de supervivencia usan también
-  a los censurados.
-- Se empieza en 2018 para evitar sesgo: los proyectos que terminaron antes solo están en Hermes si
-  seguían abiertos cuando se implantó el sistema (truncamiento por la izquierda).
-- Se excluyeron {v['Excluidos por fechas inconsistentes']} proyectos con fecha de liquidación anterior a su fin de ejecución.
+2. POBLACIÓN (hoja poblacion)
+- Se analizan {v['Sin fechas inconsistentes (liquidación antes del fin)']} proyectos establecidos que terminaron ejecución desde {INICIO_COHORTE.date()}:
+  {v['Liquidados (evento)']} liquidados y {v['No liquidados al corte (censurados)']} censurados. Se excluyeron {v['Excluidos por fechas inconsistentes']} con fechas inconsistentes.
+- Un promedio solo con los liquidados subestimaría el tiempo real; Kaplan-Meier usa también a los censurados.
 
-3. CUÁNTO TARDA (figura 1, hoja curvas)
-- Mediana: {tot['mediana_dias']:.0f} días (IC 95 %: {tot['mediana_ic95']}). La mitad de los proyectos tarda más que eso.
-- Liquidados a los 6, 12 y 24 meses: {tot['liquidado_6m_%']:.0f} %, {tot['liquidado_12m_%']:.0f} % y {tot['liquidado_24m_%']:.0f} %.
-- Dentro del plazo normativo: {pt['a_tiempo_IC95']}, entre {pt['proyectos_con_plazo_vencido']} proyectos cuyo plazo
-  ya venció (hoja plazo). El plazo de cada proyecto es FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION
-  de Hermes: 60 días si no hay contrato (cursos abiertos) o 6 meses si hay entidad contratante
-  (Ley 1150 de 2007, art. 11: 4 meses de mutuo acuerdo + 2 de liquidación unilateral; Circular
-  conjunta 005 de 2026 de la UNAL: 2 meses de liquidación interna sin entidad contratante).
-
-3b. SEMÁFORO DE LIQUIDACIÓN AL LIQUIDAR (hoja semaforo)
-- Con las mismas categorías de la Matriz de Seguimiento (meses vencidos = días / 30 desde la
-  FECHA LIQUIDACION QUIPU), Kaplan-Meier estima en qué categoría termina liquidándose un proyecto:
-  {semtxt}
-- Es decir, la mayoría de proyectos se liquida cuando ya está en alerta; esta es la base del
-  pronóstico de M5, que estima esas mismas probabilidades para cada proyecto.
-
-4. DIFERENCIAS ENTRE GRUPOS (figuras 2 y 3, hoja logrank)
+3. CUÁNTO TARDA (figura 1; hojas curvas y plazo)
+- Mediana: {tot['mediana_dias']:.0f} días (IC 95 %: {tot['mediana_ic95']}). Liquidados a 6, 12 y 24 meses: {tot['liquidado_6m_%']:.0f} %, {tot['liquidado_12m_%']:.0f} % y {tot['liquidado_24m_%']:.0f} %.
+- Dentro del plazo registrado: {pt['a_tiempo_IC95']}, entre {pt['proyectos_con_plazo_vencido']} proyectos cuyo plazo ya venció.
 Por modalidad:
 {lineas_mod}
-- Más rápido: {rapido['grupo']} (mediana {rapido['mediana_dias']:.0f} días). Más lento: {lento['grupo']} (mediana {lento['mediana_dias']:.0f} días).
-Pruebas log-rank (H0: las curvas de liquidación son iguales):
-{lr_txt}
-Estas comparaciones son de un factor a la vez; el modelo de la sección 5 los considera juntos.
 
-5. MODELO MULTIVARIABLE: EFECTO DE CADA FACTOR MANTENIENDO LOS DEMÁS CONSTANTES (figura 4, hojas supuestos y modelo)
-{explicacion_modelo}
-- Concordancia (índice C): {conc:.2f} (0,5 = azar, 1 = ordena perfecto a los proyectos por su tiempo).
+4. PRUEBAS LOG-RANK (hojas logrank y logrank_estratificado)
+{lr_txt}
+La versión estratificada por modalidad ajusta la comparación por la composición de modalidades.
+
+5. MODELO AFT (figuras 2 y 3; hojas supuestos, modelo y robustez_director)
+- Cox solo se usó para la prueba de riesgos proporcionales: no se cumple para {no_cumple}.
+- Distribución elegida por AIC: {tipo}. Pendiente de Cox-Snell: {el['pendiente_cox_snell']:.2f} (1 = ajuste perfecto).
+- Índice C: {conc:.2f}.
 Factores asociados a tardar MÁS (p < 0,05):
 {fmt(mas_lento)}
 Factores asociados a tardar MENOS (p < 0,05):
 {fmt(mas_rapido)}
-- La categoría "Sin dato" (proyectos sin valor o sin duración registrada) se incluye en el modelo
-  para no perder esos proyectos, pero no se interpreta: refleja un problema de registro, no de gestión.
+- Las conclusiones se apoyan en los IC robustos por director (bootstrap por conglomerados, hoja robustez_director).
+- La categoría "Sin dato" se incluye para no perder proyectos, pero no se interpreta.
 """

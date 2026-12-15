@@ -6,7 +6,6 @@ import matplotlib
 
 matplotlib.use("Agg")  # las pruebas no abren ventanas de figuras
 
-import shutil
 from pathlib import Path
 
 import pandas as pd
@@ -14,9 +13,8 @@ import pytest
 
 from extension_unal.base import cargar_config
 from extension_unal.m0_datos import cargar_e_integrar
-from extension_unal import base as lectura
-from extension_unal import m0_datos as m0_calidad
-from extension_unal import m3_supervivencia, m6_series
+from extension_unal import m0_datos
+from extension_unal import m1_tiempo, m6_serie
 from extension_unal.base import sede_canonica
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -34,7 +32,7 @@ def test_sedes():
 
 @pytest.fixture(scope="module")
 def nacional():
-    return cargar_e_integrar(cargar_config(RAIZ / "config.toml", sede=""))
+    return cargar_e_integrar(cargar_config(RAIZ / "config.toml"))
 
 
 @requiere_datos
@@ -43,6 +41,16 @@ def test_quipu_llave_y_fechas(nacional):
     assert q.duplicated(["empresa", "codigo_quipu"]).sum() == 0
     assert qf["fecha_inicio"].isna().sum() == 0
     assert q["n_fuentes"].sum() == len(qf)          # agregar fuentes no pierde filas
+
+
+@requiere_datos
+def test_quipu_exportado_un_dia_antes_del_corte(nacional):
+    """El nombre 20260311 del archivo Quipu es año-día-mes: la exportación es del 3-nov-2026.
+    La fecha máxima de creación lo confirma, así que no hay desfase de meses entre descargas."""
+    from extension_unal.m1_tiempo import FECHA_QUIPU
+    maxima = nacional.quipu_fuentes["fecha_creacion"].max().normalize()
+    assert maxima == FECHA_QUIPU
+    assert (nacional.fecha_corte - FECHA_QUIPU).days <= 2
 
 
 @requiere_datos
@@ -56,14 +64,15 @@ def test_universo_sin_duplicados(nacional):
 
 @requiere_datos
 def test_m0_corre(nacional):
-    tablas, texto = m0_calidad.ejecutar(nacional)
-    assert "indicadores_clave" in tablas and "Kappa" in texto
+    r = m0_datos.ejecutar(nacional)
+    assert "indicadores_clave" in r.tablas and "Kappa" in r.lectura
+    assert {"cobertura", "concordancia", "diccionario_variables", "descriptivo"} <= set(r.tablas)
 
 
 @requiere_datos
 def test_m6_corre(nacional, tmp_path):
-    r = m6_series.ejecutar(nacional, tmp_path)
-    assert len(r.figuras) == 9            # 5 del modelo + valor por sede + 3 de validación del curso
+    r = m6_serie.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 3            # serie, FAC/FACP y pronóstico
     assert (r.tablas["pronostico"]["pronostico"] >= 0).all()
     diag = r.tablas["diagnostico"].set_index("prueba")
     # Los residuos del modelo final no deben tener autocorrelación
@@ -71,14 +80,14 @@ def test_m6_corre(nacional, tmp_path):
     # Coeficientes AR y MA significativos y raíces lejos del círculo unitario (lo exige elegir)
     coef = r.tablas["coeficientes"]
     assert (coef[coef["parametro"].str.startswith(("ar.", "ma."))]["p_valor"] < 0.05).all()
-    assert {"raiz_unitaria", "candidatos"} <= set(r.tablas)
+    assert {"raiz_unitaria", "candidatos", "candidatos_intervencion", "origen_movil"} <= set(r.tablas)
 
 
 def test_phillips_perron_y_harvey():
     """Phillips-Perron detecta la raíz unitaria de una caminata aleatoria y no la de un AR(1)
     estacionario; la F de Harvey no rechaza con varianza constante y sí cuando la varianza crece."""
     import numpy as np
-    from extension_unal.m6_series import f_harvey, phillips_perron
+    from extension_unal.m6_serie import f_harvey, phillips_perron
     rng = np.random.default_rng(1)
     e = rng.standard_normal(300)
     caminata = np.cumsum(e)
@@ -94,7 +103,7 @@ def test_phillips_perron_y_harvey():
 def test_subconjuntos_recupera_rezagos():
     """Con un MA en el rezago 5 y un AR en el 1, la búsqueda por subconjuntos los encuentra."""
     import numpy as np
-    from extension_unal.m6_series import subconjuntos_arma
+    from extension_unal.m6_serie import subconjuntos_arma
     rng = np.random.default_rng(7)
     e = rng.standard_normal(400)
     y = np.zeros(400)
@@ -105,55 +114,31 @@ def test_subconjuntos_recupera_rezagos():
 
 
 @requiere_datos
-def test_sede_con_sus_propios_archivos(tmp_path, nacional):
-    """Una sede que sube solo su Quipu y su Hermes debe obtener lo mismo que el nacional filtrado."""
-    sede = "MANIZALES"
-    datos = tmp_path / "data" / "raw"
-    datos.mkdir(parents=True)
-    for f in DATOS.glob(f"*QUIPU_{sede}*.TXT"):
-        shutil.copy(f, datos / f.name)
-    hermes = pd.read_excel(next(DATOS.glob("*Hermes*Proyectos*.xlsx")), dtype=object)
-    hermes[hermes["SEDE"].map(sede_canonica) == sede].to_excel(
-        datos / "Reporte_Hermes_Proyectos_Manizales.xlsx", index=False)
-    (tmp_path / "config.toml").write_text((RAIZ / "config.toml").read_text(encoding="utf-8")
-                                          .replace('hermes_rup = "*RUP*.xlsx"', 'hermes_rup = "no_existe"')
-                                          .replace('alertas = "*alertas*.xlsx"', 'alertas = "no_existe"'),
-                                          encoding="utf-8")
-    local = cargar_e_integrar(cargar_config(tmp_path / "config.toml"))
-    nac = nacional.proyectos[nacional.proyectos["sede_final"] == sede]
-    c_local = local.proyectos["origen"].value_counts().to_dict()
-    c_nac = nac["origen"].value_counts().to_dict()
-    assert c_local == c_nac, (c_local, c_nac)
-
-
-@requiere_datos
-def test_m3_corre(nacional, tmp_path):
-    r = m3_supervivencia.ejecutar(nacional, tmp_path)
+def test_m1_corre(nacional, tmp_path):
+    r = m1_tiempo.ejecutar(nacional, tmp_path)
     pob = dict(r.tablas["poblacion"].values)
     # Eventos + censurados = población analizada
     assert pob["Liquidados (evento)"] + pob["No liquidados al corte (censurados)"] == \
         pob["Sin fechas inconsistentes (liquidación antes del fin)"]
-    # 3 curvas + factores + diagnóstico log-logístico, y Cox-Snell si el modelo es AFT
-    assert len(r.figuras) == (6 if "cox_snell" in r.tablas["modelo"].attrs else 5)
-    # El RMST a un horizonte nunca supera el horizonte; la diferencia de la referencia es 0
-    rm = r.tablas["rmst"]
-    assert (rm["rmst_dias"] <= rm["horizonte_meses"] * 30 + 1e-9).all()
-    assert (rm.loc[rm["diferencia_ic95"] == "referencia", "diferencia_vs_referencia_dias"] == 0).all()
+    # Curvas (total + modalidad), Cox-Snell y factores
+    assert len(r.figuras) == 3
+    # Los cuartiles del valor están en SMMLV, no en pesos (ningún corte supera 100.000 SMMLV)
+    assert (r.tablas["poblacion"].attrs["cortes_valor_smmlv"] < 1e5).all()
+    # El diagnóstico log-logístico cubre el plazo y la modalidad
+    dl = r.tablas["diagnostico_loglog"]
+    assert set(dl["variable"]) == {"Plazo registrado", "Modalidad"}
+    assert (dl["R2"] > 0).all()
 
 
-def test_rmst_igual_a_lifelines_y_logrank_estratificado_con_un_estrato():
-    """rmst_km coincide con lifelines; la log-rank estratificada con un solo estrato es la usual."""
+def test_logrank_estratificado_con_un_estrato():
+    """La log-rank estratificada con un solo estrato es la prueba usual."""
     import numpy as np
     import pandas as pd
-    from lifelines import KaplanMeierFitter
     from lifelines.statistics import multivariate_logrank_test
-    from lifelines.utils import restricted_mean_survival_time
-    from extension_unal.m3_supervivencia import logrank_estratificado, rmst_km
+    from extension_unal.m1_tiempo import logrank_estratificado
     rng = np.random.default_rng(3)
     t = np.round(rng.exponential(300, 400)); e = (rng.random(400) < 0.7).astype(int)
     g = rng.choice(["a", "b", "c"], 400)
-    mu, _ = rmst_km(t, e, 360.0)
-    assert abs(mu - restricted_mean_survival_time(KaplanMeierFitter().fit(t, e), t=360)) < 1e-6
     df = pd.DataFrame({"dias": t, "evento": e, "g": g, "s": 1})
     assert abs(logrank_estratificado(df, "g", "s")["chi2"] - multivariate_logrank_test(t, g, e).test_statistic) < 1e-6
 
@@ -184,41 +169,49 @@ def test_cuaderno_compila():
     texto = (Path(__file__).parents[1] / "analisis.py").read_text(encoding="utf-8")
     ast.parse(texto)
     for codigo in ("M0", "M1", "M2", "M3", "M4", "M5", "M6"):
-        assert f"# %% {codigo} · Guardar resultados" in texto
+        assert f"# %% {codigo} Guardar resultados" in texto
 
-def test_m4_corre(nacional, tmp_path):
-    from extension_unal import m4_indicadores as m4
-    r = m4.ejecutar(nacional, tmp_path)
-    assert len(r.figuras) == 4
+
+def test_m2_corre(nacional, tmp_path):
+    from extension_unal import m2_actores as m2
+    r = m2.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 1            # embudo por sede
     conteo, resumen = r.tablas["resumen"]
     # Cada actor evaluado queda en exactamente una de las cinco clases
-    evaluados = resumen["evaluados (n >= %d)" % m4.N_MIN]
-    assert (resumen[m4.CLASES].sum(axis=1) == evaluados).all()
-    # La llave de directores no se repite y cubre todos los códigos de las tablas
-    assert r.llave_directores["codigo"].is_unique
-    assert set(r.tablas["directores"]["actor"]) <= set(r.llave_directores["codigo"])
-    # Las tablas solo muestran actores clasificables
-    assert (r.tablas["directores"]["proyectos"] >= m4.N_MIN).all()
+    evaluados = resumen["evaluados (n >= %d)" % m2.N_MIN]
+    assert (resumen[m2.CLASES].sum(axis=1) == evaluados).all()
+    # Las tablas solo muestran actores clasificables y no hay nivel de directores
+    assert (r.tablas["sedes"]["proyectos"] >= m2.N_MIN).all()
+    assert "directores" not in r.tablas
 
 
-def test_m1_corre(nacional, tmp_path):
+def test_m4_corre(nacional, tmp_path):
     import numpy as np
-    from extension_unal import m1_capacidades as m1
-    r = m1.ejecutar(nacional, tmp_path)
-    assert len(r.figuras) == 3
+    from extension_unal import m4_portafolio as m4
+    r = m4.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 1            # curva de Lorenz
     port = r.tablas["portafolio"]
     assert abs(port["%_proyectos"].sum() - 100) < 0.5 and abs(port["%_valor"].sum() - 100) < 0.5
     # Gini: 0 con valores iguales; cercano a 1 cuando uno solo concentra todo
-    assert m1.gini(np.ones(10)) == 0
-    assert m1.gini(np.r_[np.zeros(99), 1.0]) > 0.98
-    # Análisis de correspondencias: la inercia total es chi2 / n
-    t, prueba, _, ca = m1.paso_especializacion(m1.paso_bases(nacional)[1])
-    assert abs(ca["inercia"].sum() - prueba["chi2"] / t.values.sum()) < 1e-6
-    # ANOVA: el F de la tabla es el de scipy y el eta cuadrado está entre 0 y 1
+    assert m4.gini(np.ones(10)) == 0
+    assert m4.gini(np.r_[np.zeros(99), 1.0]) > 0.98
+    # ANOVA: eta cuadrado entre 0 y 1 y todas las comparaciones por pares
     anova, comp, _ = r.tablas["anova_valor"]
     assert 0 <= anova.attrs["eta2"] <= 1 and len(comp) == anova.attrs["k"] * (anova.attrs["k"] - 1) // 2
-    g = r.tablas["grupos_facultades"][0]
-    assert set(g["unidad"]) == set(t.index) and g["grupo"].nunique() == g.attrs["k"]
+
+
+def test_puente(nacional, tmp_path):
+    """El puente es coherente: el % del valor pendiente en el top 10 % está entre 0 y 100, el top
+    nunca tiene menos actores que el 10 % redondeado hacia arriba, y la parte del valor total del
+    top 10 % es al menos el 10 % (están ordenados de mayor a menor)."""
+    from extension_unal import m4_portafolio as m4
+    h = m4.paso_bases(nacional)
+    t = m4.paso_puente(nacional, h)
+    assert set(t["nivel"]) == {"Entidades contratantes", "Directores"}
+    assert (t["%_del_valor_pendiente_en_top10"].between(0, 100)).all()
+    assert (t["%_del_valor_total_en_top10"] >= 10).all()
+    assert (t["top_10%_actores"] * 10 >= t["actores"] * 0.99).all()
+    assert t.attrs["pendientes_total"] > 0
 
 
 def test_games_howell_igual_a_welch_con_dos_grupos():
@@ -226,7 +219,7 @@ def test_games_howell_igual_a_welch_con_dos_grupos():
     import numpy as np
     import pandas as pd
     from scipy import stats
-    from extension_unal.m1_capacidades import games_howell
+    from extension_unal.m4_portafolio import games_howell
     rng = np.random.default_rng(1)
     a, b = rng.normal(0, 1, 40), rng.normal(0.6, 2, 25)
     y = pd.Series(np.r_[a, b]); g = pd.Series(["a"] * 40 + ["b"] * 25)
@@ -242,18 +235,16 @@ def test_nit_sin_digito_verificacion():
     assert normalizar_nit(s).tolist() == ["830027904", "830027904", "8300279049", "1234567890"]
 
 
-def test_m2_corre(nacional, tmp_path):
-    from extension_unal import m2_redes as m2
-    r = m2.ejecutar(nacional, tmp_path)
-    assert len(r.figuras) == 5   # incluye el dendrograma de facultades
-    g = r.tablas["grupos_por_clientes"][0]
-    assert g["grupo"].nunique() == g.attrs["k"] and -1 <= g.attrs["silueta"] <= 1
+def test_m5_corre(nacional, tmp_path):
+    from extension_unal import m5_dependencia as m5
+    r = m5.ejecutar(nacional, tmp_path)
+    assert len(r.figuras) == 1            # fragilidad
     frag = r.tablas["fragilidad"]
     # Sin retiros se conserva todo; el retiro dirigido nunca conserva más que el azar en promedio
     assert frag.loc[0, "valor_conservado_%_dirigido"] == 100
     assert (frag["valor_conservado_%_dirigido"] <= frag["valor_conservado_%_azar"] + 1e-9).all()
     # La red es bipartita: ninguna arista une dos directores o dos entidades
-    h, e, G = m2.paso_red(nacional)
+    h, e, G = m5.paso_red(nacional)
     assert all(a[0] != b[0] for a, b in G.edges())
 
 
@@ -278,34 +269,32 @@ def test_documento_entidad_en_formatos_raros():
 def test_prioridad_nombres_entidad():
     import pandas as pd
     from extension_unal.base import nombres_entidad
-    h = pd.DataFrame({"entidad_documento": ["1", "1", "2", "3", "4"],
-                      "entidad_nombre": ["A", None, None, None, None],
-                      "codigo_hermes": [10, 11, 20, 30, 40]})
-    rup = pd.DataFrame({"codigo_hermes": [20], "entidad_contratante": ["B (RUP)"]})
+    h = pd.DataFrame({"entidad_documento": ["1", "1", "3", "4"],
+                      "entidad_nombre": ["A", None, None, None],
+                      "codigo_hermes": [10, 11, 30, 40]})
     corr = pd.DataFrame({"nit": ["3"], "nombre": ["C (corrección)"]})
-    n = nombres_entidad(h, rup, corr)
-    assert n.loc["1", "nombre"] == "A" and n.loc["2", "nombre"] == "B (RUP)"
+    n = nombres_entidad(h, None, corr)
+    assert n.loc["1", "nombre"] == "A"
     assert n.loc["3", "nombre"] == "C (corrección)" and n.loc["4", "nombre"] == "NIT 4"
     assert n.loc["4", "fuente"] == "Sin nombre en ningún registro"
 
 
-def test_m5_sin_fuga_y_corre(nacional, tmp_path):
+def test_m3_sin_fuga_y_corre(nacional, tmp_path):
     import numpy as np
-    import pandas as pd
-    from extension_unal import m5_alerta as m5
-    b, datos = m5.paso_datos(nacional)
+    from extension_unal import m3_alerta as m3
+    b, datos = m3.paso_datos(nacional)
     # El historial del director solo usa proyectos con resultado conocido antes del inicio:
     # sin historial, la tasa es exactamente la media a priori
     sin = b[b["dir_hist_n"] == 0]
     assert np.allclose(sin["dir_hist_tasa"], sin["dir_hist_tasa"].iloc[0])
     # Ninguna variable usada se calcula con fechas de liquidación
-    usadas = {v for cat, num in m5.CONJUNTOS.values() for v in cat + num}
+    usadas = {v for cat, num in m3.CONJUNTOS.values() for v in cat + num}
     assert not any("liquid" in v for v in usadas)
     # La censura al corte de entrenamiento no deja ver liquidaciones posteriores
     tr = b[~b["prueba"]]
-    T, E = m5.censurar(tr, m5.CORTE_ENTRENAMIENTO)
-    assert not ((E == 1) & (tr["fecha_liquidacion"] > m5.CORTE_ENTRENAMIENTO).to_numpy()).any()
-    r = m5.ejecutar(nacional, tmp_path)
+    T, E = m3.censurar(tr, m3.CORTE_ENTRENAMIENTO)
+    assert not ((E == 1) & (tr["fecha_liquidacion"] > m3.CORTE_ENTRENAMIENTO).to_numpy()).any()
+    r = m3.ejecutar(nacional, tmp_path)
     des = r.tablas["desempeno"]
     assert (des["elegido"] == "Sí").sum() == 1
     assert des["indice_C"].between(0, 1).all()
@@ -316,13 +305,13 @@ def test_m5_sin_fuga_y_corre(nacional, tmp_path):
 
 def test_probabilidades_condicionadas():
     import numpy as np
-    from extension_unal import m5_alerta as m5
+    from extension_unal import m3_alerta as m3
     # Curva exponencial con mediana de 300 días; plazo de 180
-    S = np.exp(-np.log(2) * m5.GRILLA / 300)[None, :]
-    p = m5.probabilidades(S, np.array([180.0]))[0]
+    S = np.exp(-np.log(2) * m3.GRILLA / 300)[None, :]
+    p = m3.probabilidades(S, np.array([180.0]))[0]
     assert abs(p.sum() - 1) < 1e-9 and abs(p[0] - (1 - np.exp(-np.log(2) * 180 / 300))) < 1e-3
     # Si ya pasaron 400 días sin liquidar, ya no puede quedar dentro del plazo ni en Alerta baja
-    pc = m5.probabilidades(S, np.array([180.0]), np.array([400.0]))[0]
+    pc = m3.probabilidades(S, np.array([180.0]), np.array([400.0]))[0]
     assert pc[0] == 0 and pc[1] == 0 and abs(pc.sum() - 1) < 1e-9
 
 
@@ -334,6 +323,7 @@ def test_semaforo_igual_a_la_matriz():
              (6.8, "2. ALERTA MEDIA"), (5.9, "1. ALERTA BAJA"), (9.7, "2. ALERTA MEDIA"), (14.8, "3. ALERTA MEDIA ALTA"),
              (-3.0, "0. NO VENCIDO"), (6.0, "1. ALERTA BAJA"), (25.0, "4. ALERTA ALTA"), (None, "6. N/A")]
     assert categoria(pd.Series([m for m, _ in pares])).tolist() == [c for _, c in pares]
+
 
 def test_poisson_binomial_y_embudo_exacto():
     import numpy as np
@@ -351,30 +341,20 @@ def test_poisson_binomial_y_embudo_exacto():
     assert (li <= 0.1).all() and (ls >= 0.1).all() and ls[0] > ls[-1]
 
 
-def test_chi2_monte_carlo_y_hosmer_lemeshow():
+def test_hosmer_lemeshow():
     import numpy as np
-    import pandas as pd
-    from extension_unal.estadistica import chi_cuadrado, hosmer_lemeshow
+    from extension_unal.estadistica import hosmer_lemeshow
     rng = np.random.default_rng(1)
-    df = pd.DataFrame({"a": rng.choice(list("abcdefgh"), 60), "b": rng.choice(list("xy"), 60, p=[0.9, 0.1])})
-    r = chi_cuadrado(df, "a", "b")
-    assert r["pct_celdas_esperado_menor_5"] > 20 and 0 < r["p_valor_monte_carlo"] <= 1
     p = rng.uniform(0.05, 0.95, 2000)
     hl = hosmer_lemeshow(rng.binomial(1, p), p)
     assert hl["gl"] == 8 and hl["p_valor"] > 0.001     # modelo correcto: no debe rechazar con fuerza
-
-
-def test_m1_un_segmento_por_contrato(nacional):
-    from extension_unal.m1_capacidades import paso_bases
-    _, r = paso_bases(nacional)
-    assert r["id_contrato"].is_unique
 
 
 def test_prorrateo_conserva_el_valor_y_deflacta():
     """El valor repartido por días suma el valor del proyecto, y el IPC lleva a pesos del último mes."""
     import numpy as np
     import pandas as pd
-    from extension_unal.m6_series import deflactar, valor_ejecutado_mensual
+    from extension_unal.m6_serie import deflactar, valor_ejecutado_mensual
     h = pd.DataFrame({"sede": ["A", "A"], "valor_proyecto": [120.0, 60.0],
                       "fecha_inicio": pd.to_datetime(["2026-01-15", "2026-03-01"]),
                       "fecha_fin_ejecucion": pd.to_datetime(["2026-04-14", "2026-05-31"])})
@@ -393,7 +373,6 @@ def test_leer_ipc():
         return
     ipc = leer_ipc(rutas)
     assert abs(ipc[pd.Period("2018-12", "M")] - 100) < 0.01     # base diciembre 2018 = 100
-
 
 
 def test_formato_numeros_documento():

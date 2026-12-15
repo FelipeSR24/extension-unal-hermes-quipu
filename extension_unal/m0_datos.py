@@ -1,5 +1,5 @@
 """M0. Datos: integración de Hermes, Quipu, RUP, alertas e IPC; diccionario de variables, análisis
-descriptivo y calidad de los datos (cobertura, concordancia, discrepancias y auditoría).
+descriptivo y calidad de los datos (cobertura y concordancia).
 
 Cada sección conserva la documentación del archivo del que viene."""
 
@@ -43,7 +43,6 @@ class DatosIntegrados:
     quipu: pd.DataFrame             # Quipu, una fila por proyecto
     enlaces: pd.DataFrame           # codigo_hermes <-> (empresa, codigo_quipu)
     proyectos: pd.DataFrame         # universo integrado: Hermes, Quipu o ambos
-    rup: pd.DataFrame | None
     alertas: pd.DataFrame | None
     notas: list[str]
     entidades: pd.DataFrame | None = None  # nombre de cada entidad por NIT y de dónde salió
@@ -114,29 +113,13 @@ def universo(hermes: pd.DataFrame, quipu: pd.DataFrame, enlaces: pd.DataFrame) -
     return out
 
 
-def resumen_rup(rup: pd.DataFrame) -> pd.DataFrame:
-    """Una fila por proyecto Hermes con sus contratos RUP."""
-    c = rup.drop_duplicates("id_contrato")
-    seg = (rup.dropna(subset=["segmento"]).groupby("codigo_hermes")["segmento"]
-           .agg(lambda s: ";".join(sorted(set(s)))).rename("rup_segmentos"))
-    agg = c.dropna(subset=["codigo_hermes"]).groupby("codigo_hermes").agg(
-        rup_n_contratos=("id_contrato", "nunique"),
-        rup_valor_pesos=("valor_pesos", "sum"),
-        rup_valor_smlv=("valor_smlv", "sum"),
-        rup_estado=("estado_contrato", "first"),
-    )
-    return agg.join(seg).reset_index()
-
-
 # ----------------------------------------------------------------------------
 
 def cargar_e_integrar(cfg: Config) -> DatosIntegrados:
     print("Leyendo archivos...")
     qf = lectura.leer_quipu(cfg.buscar("quipu"))
     h = lectura.leer_hermes(cfg.buscar("hermes_proyectos"))
-    rup_r = cfg.buscar("hermes_rup")
     al_r = cfg.buscar("alertas")
-    rup = lectura.leer_rup(rup_r[0] if rup_r else None)
     alertas = lectura.leer_alertas(al_r[0] if al_r else None)
 
     notas = []
@@ -159,27 +142,15 @@ def cargar_e_integrar(cfg: Config) -> DatosIntegrados:
     q = quipu_por_proyecto(qf)
     enl = enlazar(h, q)
     proy = universo(h, q, enl)
-    if rup is not None:
-        proy = proy.merge(resumen_rup(rup), on="codigo_hermes", how="left")
 
     # Nombre de cada entidad por NIT, con todos los registros (antes de filtrar por sede)
     correcciones = lectura.leer_correcciones_entidades(cfg.buscar("correcciones_entidades"))
-    entidades = lectura.nombres_entidad(h, rup, correcciones)
+    entidades = lectura.nombres_entidad(h, None, correcciones)
     sin_nombre = int((entidades["fuente"] == "Sin nombre en ningún registro").sum())
     if len(correcciones):
         notas.append(f"Correcciones de entidades del usuario: {len(correcciones)} NIT.")
     if sin_nombre:
-        notas.append(f"{sin_nombre} NIT de entidad sin nombre en ningún registro (ver M0, hoja entidades_sin_nombre).")
-
-    if cfg.sede:
-        proy = proy[proy["sede_final"] == cfg.sede].copy()
-        h = h[h["sede"] == cfg.sede].copy()
-        q = q[q["sede"] == cfg.sede].copy()
-        qf = qf[qf["sede"] == cfg.sede].copy()
-        enl = enl[enl["codigo_hermes"].isin(h["codigo_hermes"])].copy()
-        rup = rup[rup["sede"] == cfg.sede].copy() if rup is not None else None
-        alertas = alertas[alertas["sede"] == cfg.sede].copy() if alertas is not None else None
-        notas.append(f"Análisis filtrado a la sede {cfg.sede}.")
+        notas.append(f"{sin_nombre} NIT de entidad sin nombre en ningún registro : quedan solo con el NIT.")
 
     print(f"  Universo: {len(proy)} proyectos "
           f"({proy['origen'].value_counts().to_dict()})")
@@ -187,7 +158,7 @@ def cargar_e_integrar(cfg: Config) -> DatosIntegrados:
     if ipc is None:
         notas.append("No se encontró el archivo del IPC del DANE: M6 queda en pesos corrientes.")
     return DatosIntegrados(cfg.sede, corte, h, qf, q, enl, proy.reset_index(drop=True),
-                           rup, alertas, notas, entidades, ipc)
+                           alertas, notas, entidades, ipc)
 
 
 # ================================================================================================
@@ -220,64 +191,59 @@ from scipy import stats
 DICCIONARIO = [
     ("dias", "FECHA FIN EJECUCION; FECHA FIN PROCESO LIQUIDACION (Hermes)",
      "Liquidados: fin proceso liquidación - fin ejecución. No liquidados: fecha de corte - fin ejecución (censurado).",
-     "Cuantitativa continua (razón)", "días", ">= 0", "M3, M4, M5"),
+     "Cuantitativa continua (razón)", "días", ">= 0", "M1, M2, M3"),
     ("evento", "ESTADO HERMES; FECHA FIN PROCESO LIQUIDACION",
      "1 si el subestado es Liquidado y hay fecha de liquidación (o de resolución); 0 si no (censurado).",
-     "Cualitativa dicotómica (nominal)", "-", "1 = liquidado; 0 = censurado", "M3, M4, M5"),
+     "Cualitativa dicotómica (nominal)", "-", "1 = liquidado; 0 = censurado", "M1, M2, M3"),
     ("plazo_dias", "FECHA LIQUIDACION QUIPU; FECHA FIN EJECUCION",
      "FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION; 180 si falta o está fuera de 1 a 400 días.",
-     "Cuantitativa discreta (razón)", "días", "60 (sin entidad) o 180 a 184 (con entidad)", "M3, M4, M5"),
+     "Cuantitativa discreta (razón)", "días", "60 (sin entidad) o 180 a 184 (con entidad)", "M1, M2, M3"),
     ("plazo_g", "plazo_dias", "60 días si plazo_dias <= 90; 6 meses en otro caso.",
-     "Cualitativa dicotómica (nominal)", "-", "60 días (sin entidad contratante); 6 meses (con entidad)", "M3, M4"),
+     "Cualitativa dicotómica (nominal)", "-", "60 días (sin entidad contratante); 6 meses (con entidad)", "M1, M2"),
     ("liquidacion_plazo", "dias; evento; plazo_dias",
      "1 si se liquidó con dias <= plazo_dias. Solo proyectos cuyo plazo ya venció al corte.",
-     "Cualitativa dicotómica (nominal)", "-", "1 = dentro del plazo; 0 = fuera", "M3, M4"),
-    ("antes_alerta_alta", "dias; evento; plazo_dias",
-     "1 si se liquidó con dias <= plazo_dias + 15 x 30. Solo proyectos que ya cumplieron esa fecha.",
-     "Cualitativa dicotómica (nominal)", "-", "1 = antes de Alerta alta; 0 = después", "M4"),
+     "Cualitativa dicotómica (nominal)", "-", "1 = dentro del plazo; 0 = fuera", "M1, M2"),
     ("categoria semáforo", "dias; plazo_dias",
      "Meses vencidos = (dias - plazo_dias) / 30, clasificados como la Matriz de Seguimiento.",
      "Cualitativa ordinal", "meses de 30 días",
      "0 no vencido (<= 0); 1 baja (<= 6); 2 media (<= 10); 3 media alta (<= 15); 4 alta (<= 25); 5 extemporaneidad (> 25)",
-     "M0, M3, M4, M5"),
+     "M0, M1, M2, M3"),
     ("valor_smmlv", "VALOR PROYECTO; FECHA INICIO (Hermes)",
      "VALOR PROYECTO / salario mínimo del año de FECHA INICIO; vacío si el valor es 0 o 1 peso.",
-     "Cuantitativa continua (razón)", "SMMLV", "> 0", "M1, M2, M5"),
-    ("valor_g", "valor_smmlv", "Cuartiles del valor en SMMLV (en M5, los cuartiles del entrenamiento).",
-     "Cualitativa ordinal", "-", "Q1 (menor valor); Q2; Q3; Q4 (mayor valor); Sin dato", "M3, M4, M5"),
+     "Cuantitativa continua (razón)", "SMMLV", "> 0", "M3, M4, M5"),
+    ("valor_g", "valor_smmlv", "Cuartiles del valor en SMMLV (en M3, los cuartiles del entrenamiento).",
+     "Cualitativa ordinal", "-", "Q1 (menor valor); Q2; Q3; Q4 (mayor valor); Sin dato", "M1, M2, M3"),
     ("duracion_meses", "FECHA INICIO; FECHA FIN EJECUCION", "(FECHA FIN EJECUCION - FECHA INICIO) / 30.",
-     "Cuantitativa continua (razón)", "meses de 30 días", ">= 0", "descriptivo"),
+     "Cuantitativa continua (razón)", "meses de 30 días", ">= 0", "M0"),
     ("duracion_g", "duracion_meses", "Cortes en 3, 6 y 12 meses.", "Cualitativa ordinal", "-",
-     "Hasta 3 meses; 3 a 6 meses; 6 a 12 meses; Más de 12 meses; Sin dato", "M3, M4, M5"),
+     "Hasta 3 meses; 3 a 6 meses; 6 a 12 meses; Más de 12 meses; Sin dato", "M1, M2, M3"),
     ("modalidad_g", "MODALIDAD", "Educación Continua y Permanente; Servicios Académicos; resto agrupado.",
-     "Cualitativa nominal", "-", "Educación continua; Servicios académicos; Otras modalidades", "M3, M4, M5"),
+     "Cualitativa nominal", "-", "Educación continua; Servicios académicos; Otras modalidades", "M1, M2, M3"),
     ("servicio", "SUBMODALIDAD; MODALIDAD", "Agrupación por palabras clave de la submodalidad (p. ej., «diplomado», «curso», «consultoría»).",
      "Cualitativa nominal", "-",
      "Consultorías y asesorías; Interventorías; Laboratorio y otros servicios; Diplomados; Cursos; Eventos académicos; "
-     "Extensión solidaria; Otros", "M1, M2, M5"),
+     "Extensión solidaria; Otros", "M3, M4, M5"),
     ("tipo_entidad", "ORDEN ENTIDAD; TIPOLOGIA ECP", "Primer orden no vacío; 'Abierto al público' si no hay entidad y es abierto.",
-     "Cualitativa nominal", "-", "Nacional; Departamental; Municipal; Privada; Internacional; Abierto al público; Sin dato", "M1, M5"),
+     "Cualitativa nominal", "-", "Nacional; Departamental; Municipal; Privada; Internacional; Abierto al público; Sin dato", "M3, M4"),
     ("acuerdo_g", "TIPO ACUERDO VOLUNTADES", "Seis tipos más frecuentes; el resto en 'Otro'.", "Cualitativa nominal", "-",
-     "Contrato interadministrativo; Contrato de prestación de servicios; Convenio interadministrativo; Carta de aceptación; Orden de servicio; Otro; Sin dato", "M5"),
+     "Contrato interadministrativo; Contrato de prestación de servicios; Convenio interadministrativo; Carta de aceptación; Orden de servicio; Otro; Sin dato", "M3"),
     ("fuente_g", "FUENTE FINANCIACION", "Externa, Inscripciones y venta de servicios, Mixta (varias), Interna.",
-     "Cualitativa nominal", "-", "Externa; Inscripciones y venta de servicios; Mixta; Interna; Sin dato", "M5"),
+     "Cualitativa nominal", "-", "Externa; Inscripciones y venta de servicios; Mixta; Interna; Sin dato", "M3"),
     ("origen_g", "ORIGEN DE LA PROPUESTA", "Orígenes con 100 o más proyectos; el resto en 'Otros orígenes'.", "Cualitativa nominal", "-",
-     "Invitación directa; Iniciativa propia; Iniciativa de la UAB o Facultad; Invitación directa entre dependencias de la Universidad Nacional; Otros orígenes", "M3, M5"),
+     "Invitación directa; Iniciativa propia; Iniciativa de la UAB o Facultad; Invitación directa entre dependencias de la Universidad Nacional; Otros orígenes", "M1, M3"),
     ("sin_entidad", "ENTIDAD CONTRATANTE", "1 si no hay documento de entidad reconocible.",
-     "Cualitativa dicotómica", "-", "1 = sin entidad; 0 = con entidad", "M5"),
-    ("unidad", "SEDE (nacional) o FACULTAD (una sede)", "Grupos con menos de 100 (o 30) proyectos se agrupan en 'Otras'.",
-     "Cualitativa nominal", "-", "Bogotá; Medellín; Manizales; Palmira; Otras sedes (Amazonía, Caribe, La Paz, Orinoquía, Tumaco)", "M3, M5"),
-    ("anio_fin / anio_g", "FECHA FIN EJECUCION", "Año de fin (centrado en 2022 en M3; categoría en M4).",
-     "Cuantitativa discreta / cualitativa ordinal", "año", "2018 a 2026", "M3, M4"),
+     "Cualitativa dicotómica", "-", "1 = sin entidad; 0 = con entidad", "M3"),
+    ("unidad", "SEDE", "Sedes con menos de 100 proyectos se agrupan en 'Otras sedes'.",
+     "Cualitativa nominal", "-", "Bogotá; Medellín; Manizales; Palmira; Otras sedes (Amazonía, Caribe, La Paz, Orinoquía, Tumaco)", "M1, M3"),
+    ("anio_fin / anio_g", "FECHA FIN EJECUCION", "Año de fin (centrado en 2022 en M1; categoría en M2).",
+     "Cuantitativa discreta / cualitativa ordinal", "año", "2018 a 2026", "M1, M2"),
     ("dir_hist_tasa", "historial del director en Hermes",
      "(proyectos previos a tiempo + 2 p0) / (proyectos previos con resultado conocido + 2): tasa suavizada.",
-     "Cuantitativa continua", "proporción", "0 a 1", "M5 (candidata)"),
-    ("director", "DOCUMENTO DIRECTOR", "Código asignado por número de proyectos (D0001 = el de más proyectos); el código no permite identificar a la persona y la correspondencia con los nombres es confidencial.",
-     "Cualitativa nominal (identificador)", "-", "Códigos de cuatro dígitos precedidos de D", "M1, M2, M4"),
+     "Cuantitativa continua", "proporción", "0 a 1", "M3 (candidata)"),
+    ("director", "DOCUMENTO DIRECTOR", "Código asignado por número de proyectos (D0001 = el de más proyectos); el código no permite identificar a la persona y la correspondencia con los nombres no se escribe en ninguna salida.",
+     "Cualitativa nominal (identificador)", "-", "Códigos de cuatro dígitos precedidos de D", "M2, M4, M5"),
     ("entidad", "ENTIDAD CONTRATANTE (+ RUP, correcciones)", "Nombre por NIT sin dígito de verificación.",
-     "Cualitativa nominal (identificador)", "-", "Nombre de la entidad (NIT)", "M1, M2, M4"),
-    ("segmento UNSPSC", "SEGMENTO (RUP)", "Segmento con más clases UNSPSC en el contrato; ocho más frecuentes, resto agrupado.",
-     "Cualitativa nominal", "-", "Segmentos del catálogo UNSPSC", "M1"),
+     "Cualitativa nominal (identificador)", "-", "Nombre de la entidad (NIT)", "M2, M4, M5"),
     ("valor ejecutado mensual", "VALOR PROYECTO; FECHA INICIO; FECHA FIN EJECUCION (Hermes); IPC del DANE",
      "Valor del proyecto / días de ejecución x días del proyecto en el mes, sumado sobre los proyectos activos; "
      "multiplicado por IPC(último mes) / IPC(mes).",
@@ -308,10 +274,10 @@ def resumen_numerico(x: pd.Series, nombre: str, unidad: str) -> dict:
 
 
 def describir(b: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """b: población de análisis con las variables derivadas (m5_alerta.paso_datos)."""
+    """b: población de análisis con las variables derivadas (m3_alerta.paso_datos)."""
     from lifelines import KaplanMeierFitter
     b = b.copy()
-    from .m1_capacidades import SMMLV
+    from .m4_portafolio import SMMLV
     b["valor_smmlv"] = b["valor_proyecto"].where(b["valor_proyecto"] > 1) / b["fecha_inicio"].dt.year.map(SMMLV)
     b["duracion_meses"] = (b["fecha_fin_ejecucion"] - b["fecha_inicio"]).dt.days / 30
     b["duracion_meses"] = b["duracion_meses"].where(b["duracion_meses"] >= 0)   # fin antes del inicio: error
@@ -345,44 +311,11 @@ def describir(b: pd.DataFrame) -> dict[str, pd.DataFrame]:
             filas.append({"variable": nombre, "categoria": cat, "proyectos": int(n), "%": round(n / len(b) * 100, 1)})
     cat = pd.DataFrame(filas)
 
-    # Faltantes en las columnas originales que alimentan los análisis
-    origen = {"FECHA INICIO": "fecha_inicio", "FECHA FIN EJECUCION": "fecha_fin_ejecucion",
-              "FECHA LIQUIDACION QUIPU": "fecha_liquidacion_quipu", "FECHA FIN PROCESO LIQUIDACION (liquidados)": None,
-              "VALOR PROYECTO (0 o 1 peso = faltante)": None, "MODALIDAD": "modalidad", "SUBMODALIDAD": "submodalidad",
-              "ENTIDAD CONTRATANTE (documento)": "entidad_documento", "ORDEN ENTIDAD": "orden_entidad",
-              "TIPO ACUERDO VOLUNTADES": "tipo_acuerdo", "FUENTE FINANCIACION": "fuente_financiacion",
-              "ORIGEN DE LA PROPUESTA": "origen_propuesta", "DOCUMENTO DIRECTOR": "documento_director",
-              "FACULTAD (vacía, completada con la UAB)": "facultad_vacia"}
-    falt = []
-    for nombre, col in origen.items():
-        base = len(b)
-        if nombre.startswith("FECHA FIN PROCESO"):          # solo tiene sentido en los liquidados
-            liquidado = b["subestado"] == "Liquidado"
-            m, base = int((liquidado & b["fecha_liquidacion"].isna()).sum()), int(liquidado.sum())
-        elif nombre.startswith("VALOR"):                    # 0 o 1 peso son marcadores, no valores
-            m = int((~(b["valor_proyecto"] > 1).fillna(False)).sum())
-        elif col == "facultad_vacia":
-            m = int(b[col].fillna(False).astype(bool).sum())
-        else:
-            m = int(b[col].isna().sum())
-        falt.append({"columna_original": nombre, "registros": base, "faltantes": m,
-                     "%_faltantes": round(m / max(base, 1) * 100, 1)})
-    faltantes = pd.DataFrame(falt)
-
-    # Relación entre las variables cuantitativas (Spearman: no exige normalidad y es robusta a atípicos)
-    rel = []
-    for a, c in (("valor_smmlv", "duracion_meses"), ("valor_smmlv", "dias"), ("duracion_meses", "dias")):
-        sub = liq[[a, c]].dropna() if "dias" in (a, c) else b[[a, c]].dropna()
-        r, p = stats.spearmanr(sub[a], sub[c])
-        rel.append({"variables": f"{a} vs {c}" + (" (solo liquidados)" if "dias" in (a, c) else ""),
-                    "n": len(sub), "rho_spearman": round(r, 3), "p_valor": p})
-    return {"numericas": num, "categoricas": cat, "faltantes": faltantes, "correlaciones": pd.DataFrame(rel), "_b": b}
+    return {"numericas": num, "categoricas": cat, "_b": b}
 
 
 def figuras(desc: dict, carpeta: Path) -> list[Path]:
-    """Histograma del valor (escala log), histograma de la duración y curva de Kaplan-Meier del tiempo
-    hasta liquidar frente al histograma de los liquidados (muestra el sesgo de ignorar la censura)."""
-    from lifelines import KaplanMeierFitter
+    """Histograma del valor (escala log) y de la duración de la ejecución (una figura, dos paneles)."""
     b = desc["_b"]
     plt.rcParams.update({"figure.dpi": 120, "savefig.dpi": 300, "font.size": 9})   # 300 ppp: calidad de impresión
     carpeta.mkdir(parents=True, exist_ok=True)
@@ -402,22 +335,6 @@ def figuras(desc: dict, carpeta: Path) -> list[Path]:
     fig.tight_layout()
     rutas.append(carpeta / "1_valor_y_duracion.png"); fig.savefig(rutas[-1]); plt.close(fig)
 
-    fig, ax = plt.subplots(figsize=(8, 3.8))
-    liq = b.loc[b["evento"] == 1, "dias"] / 30
-    ax.hist(liq.clip(upper=60), bins=60, density=True, color="#9e9e9e", alpha=0.7,
-            label=f"Liquidados ({len(liq)}): mediana {liq.median():.1f} meses")
-    ax2 = ax.twinx()
-    km = KaplanMeierFitter().fit(b["dias"] / 30, b["evento"])
-    ax2.step(km.survival_function_.index, 1 - km.survival_function_.iloc[:, 0], where="post", color="#1f4e79",
-             label=f"Kaplan-Meier con censurados: mediana {km.median_survival_time_:.1f} meses")
-    ax2.set_ylim(0, 1); ax2.set_ylabel("Proporción liquidada (Kaplan-Meier)")
-    ax.set_xlim(0, 60); ax.set_xlabel("Meses desde el fin de la ejecución"); ax.set_ylabel("Densidad (liquidados)")
-    ax.set_title("Tiempo hasta liquidar: ignorar a los no liquidados lo subestima", fontsize=9)
-    h1, l1 = ax.get_legend_handles_labels(); h2, l2 = ax2.get_legend_handles_labels()
-    ax.legend(h1 + h2, l1 + l2, frameon=False, fontsize=8, loc="center right")
-    ax.grid(alpha=0.3)
-    fig.tight_layout()
-    rutas.append(carpeta / "2_tiempo_hasta_liquidar.png"); fig.savefig(rutas[-1]); plt.close(fig)
     return rutas
 
 
@@ -430,11 +347,9 @@ def lectura_descriptivo(desc: dict) -> str:
     c = desc["categoricas"]
     mod = "; ".join(f"{r.categoria} {r._4:.0f} %" for r in c[c["variable"] == "Modalidad"].itertuples())
     pl = "; ".join(f"{r.categoria} {r._4:.0f} %" for r in c[c["variable"] == "Plazo normativo"].itertuples())
-    f = desc["faltantes"].sort_values("%_faltantes", ascending=False).head(4)
-    r = desc["correlaciones"]
     return f"""
-7. ANÁLISIS DESCRIPTIVO DE LA POBLACIÓN DE ANÁLISIS (hojas diccionario_variables y descriptivo; figuras 1 y 2)
-- Población: {len(b)} proyectos establecidos que terminaron ejecución desde 2018 (la misma de M3, M4 y M5).
+7. ANÁLISIS DESCRIPTIVO DE LA POBLACIÓN DE ANÁLISIS (hojas diccionario_variables y descriptivo; figura 1)
+- Población: {len(b)} proyectos establecidos que terminaron ejecución desde 2018 (la misma de M1, M2 y M3).
   La hoja diccionario_variables explica cada variable de análisis: columnas de origen, cálculo,
   tipo y escala de medición, unidad y categorías.
 - Valor: mediana {v['mediana']:.0f} SMMLV (RIC {v['Q1']:.0f} a {v['Q3']:.0f}); media {v['media']:.0f}, muy por encima de la mediana
@@ -445,11 +360,8 @@ def lectura_descriptivo(desc: dict) -> str:
 - Modalidad: {mod}. Plazo normativo: {pl}.
 - Tiempo hasta liquidar: entre los liquidados la mediana es {liq['mediana']:.0f} días; con Kaplan-Meier, que usa
   también a los {int((b['evento'] == 0).sum())} no liquidados, es {km['mediana']:.0f} días. La diferencia muestra por qué se usa
-  análisis de supervivencia (figura 2).
-- Correlación de Spearman (no exige normalidad): """ + "; ".join(
-        f"{x.variables}: rho = {x.rho_spearman:.2f}" for x in r.itertuples()) + """.
-- Columnas con más faltantes: """ + "; ".join(f"{x.columna_original} {x._4:.0f} %" for x in f.itertuples()) + """.
-  Las categóricas con faltantes se conservan como categoría "Sin dato" para no perder proyectos;
+  análisis de supervivencia.
+- Las categóricas con faltantes se conservan como "Sin dato" para no perder proyectos;
   esa categoría no se interpreta.
 """
 
@@ -457,14 +369,13 @@ def lectura_descriptivo(desc: dict) -> str:
 # ================================================================================================
 # M0_CALIDAD
 # ================================================================================================
-"""M0. Integración y calidad: cobertura del cruce, concordancia de estados entre Hermes y Quipu,
-tasas de discrepancia con intervalos de confianza y diseño de una muestra de auditoría."""
+"""M0. Integración y calidad: cobertura del cruce y concordancia de estados entre Hermes y Quipu."""
 
 
 import numpy as np
 import pandas as pd
 
-from .estadistica import asignacion_neyman, chi_cuadrado, kappa_cohen, tabla_proporciones
+from .estadistica import kappa_cohen, tabla_proporciones
 
 FECHA_MIN_QUIPU = pd.Timestamp("2019-01-01")  # el reporte Quipu casi no trae fines anteriores
 
@@ -518,28 +429,6 @@ def preparar(d: DatosIntegrados) -> pd.DataFrame:
 
 # ----------------------------------------------------------------------------
 
-def resumen_fuentes(d: DatosIntegrados) -> pd.DataFrame:
-    filas = [
-        ("Quipu", "Filas (proyecto x fuente)", len(d.quipu_fuentes)),
-        ("Quipu", "Proyectos (empresa + código)", len(d.quipu)),
-        ("Quipu", "Proyectos de extensión (código 3xx)", int(d.quipu["es_extension"].sum())),
-        ("Quipu", "Proyectos con varias fuentes", int((d.quipu["n_fuentes"] > 1).sum())),
-        ("Hermes", "Proyectos", len(d.hermes)),
-        ("Hermes", "Proyectos con código Quipu válido", int(d.hermes["codigo_quipu_valido"].sum())),
-        ("Cruce", "Enlaces por empresa y código", int((d.enlaces["tipo_cruce"] == "empresa y código").sum())),
-        ("Cruce", "Enlaces solo por código", int((d.enlaces["tipo_cruce"] == "solo código").sum())),
-        ("Universo", "Proyectos en Hermes y Quipu", int((d.proyectos["origen"] == "Hermes y Quipu").sum())),
-        ("Universo", "Solo en Hermes", int((d.proyectos["origen"] == "Solo Hermes").sum())),
-        ("Universo", "Solo en Quipu", int((d.proyectos["origen"] == "Solo Quipu").sum())),
-    ]
-    if d.rup is not None:
-        filas += [("RUP", "Filas", len(d.rup)), ("RUP", "Contratos", d.rup["id_contrato"].nunique())]
-    if d.alertas is not None:
-        filas += [("Alertas", "Eventos", len(d.alertas)),
-                  ("Alertas", "Proyectos con eventos", d.alertas["codigo_hermes"].nunique())]
-    return pd.DataFrame(filas, columns=["fuente", "medida", "valor"])
-
-
 def cobertura(p: pd.DataFrame, confianza: float) -> dict[str, pd.DataFrame]:
     q = p[p["q_codigo"].notna() & p["q_es_extension"].fillna(False).astype(bool)].copy()
     q["en_hermes"] = q["origen"] == "Hermes y Quipu"
@@ -580,129 +469,6 @@ def concordancia(p: pd.DataFrame, confianza: float) -> dict[str, pd.DataFrame]:
         filas.append({"sede": sede, **k})
     kappa = pd.DataFrame(filas)
     return {"estados_cruzados": tabla, "concordancia_por_sede": clases, "kappa_liquidado": kappa}
-
-
-def discrepancias(p: pd.DataFrame, confianza: float) -> dict[str, pd.DataFrame]:
-    a = p[(p["origen"] == "Hermes y Quipu") & p["establecido"]].copy()
-    indicadores = {
-        "inconsistencia_estado": "Estado inconsistente (pendiente en Hermes o en Quipu)",
-        "fecha_inicio_distinta": "Fecha de inicio distinta",
-        "director_distinto": "Documento del director distinto",
-        "sede_distinta": "Sede distinta",
-        "cruce_solo_codigo": "Cruce solo por código (empresa distinta)",
-        "valor_quipu_mayor": "Valor Quipu > Hermes (informativo: falla de vigencias en Quipu)",
-    }
-    partes, pruebas = [], []
-    for col, nombre in indicadores.items():
-        t = tabla_proporciones(a, "sede_final", col, confianza)
-        t.insert(0, "indicador", nombre)
-        partes.append(t)
-        pr = chi_cuadrado(a, "sede_final", col)
-        pr["advertencia"] = ("Más del 20 % de celdas con frecuencia esperada < 5 (regla de Cochran): usar el "
-                             "p-valor de Monte Carlo" if pr["pct_celdas_esperado_menor_5"] > 20 else "")
-        pruebas.append({"indicador": nombre, **pr})
-    tasas = pd.concat(partes, ignore_index=True)
-    return {"discrepancias_por_sede": tasas, "pruebas_chi2_sede": pd.DataFrame(pruebas)}
-
-
-def problemas_registro(d: DatosIntegrados, p: pd.DataFrame) -> pd.DataFrame:
-    h, q = d.hermes, d.quipu
-    cod = h.loc[h["codigo_quipu"].notna() & (h["codigo_quipu"] != 0), "codigo_quipu"]
-    activo_vencido = (q["estado"] == "ACTIVO") & (q["fecha_fin"] < d.fecha_corte)
-    filas = [
-        ("Hermes", "Código Quipu vacío", int(h["codigo_quipu"].isna().sum())),
-        ("Hermes", "Código Quipu igual a 0", int((h["codigo_quipu"] == 0).sum())),
-        ("Hermes", "Código Quipu con longitud anómala", int((h["codigo_quipu"].notna() & (h["codigo_quipu"] != 0)
-                                                              & ~h["codigo_quipu_valido"]).sum())),
-        ("Hermes", "Códigos Quipu asignados a más de un proyecto", int(cod[cod.duplicated(keep=False)].nunique())),
-        ("Hermes", "Porcentaje de cumplimiento fuera de [0, 1]",
-         int((~h["pct_cumplimiento"].between(0, 1) & h["pct_cumplimiento"].notna()).sum())),
-        ("Hermes", "Facultad vacía (se completa con la UAB)", int(h["facultad_vacia"].sum())),
-        ("Hermes", "Establecidos con fin de ejecución anterior al inicio (duración = Sin dato)",
-         int((h["establecido"] & (h["fecha_fin_ejecucion"] < h["fecha_inicio"])).sum())),
-        ("Hermes", "Entidad escrita pero sin documento reconocible",
-         int((h["entidad_contratante"].notna() & h["entidad_documento"].isna()).sum())),
-        ("Hermes", "NIT de entidad sin nombre en ningún registro",
-         int((d.entidades["fuente"] == "Sin nombre en ningún registro").sum()) if d.entidades is not None else 0),
-        ("Cruce", "No vigente en Hermes (fuera del ciclo de vida) y ACTIVO en Quipu",
-         int((p["concordancia"] == "No vigente en Hermes, ACTIVO en Quipu").sum())),
-        ("Quipu", "Proyectos en estado X", int((q["estado"] == "X").sum())),
-        ("Quipu", "Proyectos ACTIVOS con fecha fin vencida", int(activo_vencido.sum())),
-        ("Quipu", "Fecha fin anterior a la de inicio", int((q["fecha_fin"] < q["fecha_inicio"]).sum())),
-        ("Quipu", "Valor del proyecto 0 o 1 peso", int(q["valor_proyecto"].isin([0, 1]).sum())),
-        ("Quipu", "Nombre con tildes perdidas (�)", int(q["tiene_reemplazo"].sum())),
-        ("Quipu", "Código repetido en otra empresa", int(q["codigo_repetido_otra_empresa"].sum())),
-        ("Quipu", "Proyectos que no son de extensión (código 2xx)", int((~q["es_extension"]).sum())),
-    ]
-    con_h = q["codigo_hermes_en_nombre"].notna()
-    if con_h.any():
-        x = q[con_h].merge(h[["codigo_hermes", "empresa", "codigo_quipu"]], left_on="codigo_hermes_en_nombre",
-                           right_on="codigo_hermes", how="left", suffixes=("", "_h"))
-        filas += [("Quipu", "Nombre con código Hermes (H: nnnnn)", int(con_h.sum())),
-                  ("Quipu", "  ... cuyo código Hermes apunta a otro código Quipu",
-                   int((x["codigo_hermes"].notna() & (x["codigo_quipu_h"] != x["codigo_quipu"])).sum()))]
-    return pd.DataFrame(filas, columns=["sistema", "problema", "casos"])
-
-
-def semaforo_corte(d: DatosIntegrados) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Semáforo de la Matriz de Seguimiento al corte, para proyectos activos en Hermes
-    (formulación vigente o establecidos sin liquidar), por sede: ALERTA FIN EJECUCIÓN y ALERTA
-    LIQUIDACIÓN QUIPU (meses vencidos = días / 30 desde FECHA FIN EJECUCION y desde FECHA
-    LIQUIDACION QUIPU)."""
-    from .base import CATEGORIAS, NA, semaforo_actual
-    p = d.proyectos[d.proyectos["codigo_hermes"].notna()]
-    sem = semaforo_actual(p, d.fecha_corte)
-    activos = p.index[sem["alerta_fin_ejecucion"] != NA]
-    salida = []
-    for col, nombre in (("alerta_fin_ejecucion", "ALERTA FIN EJECUCIÓN"), ("alerta_liquidacion_quipu", "ALERTA LIQUIDACIÓN QUIPU")):
-        t = pd.crosstab(p.loc[activos, "sede_final"], sem.loc[activos, col]).reindex(columns=CATEGORIAS, fill_value=0)
-        t.loc["TOTAL"] = t.sum()
-        t.insert(0, "activos", t.sum(axis=1))
-        t = t.reset_index().rename(columns={"sede_final": "sede"})
-        t.insert(0, "alerta", nombre)
-        salida.append(t)
-    return salida[0], salida[1]
-
-
-def entidades_sin_nombre(d: DatosIntegrados) -> pd.DataFrame:
-    """NIT sin nombre en ningún registro, con el nombre de un proyecto y una sugerencia automática
-    para que el usuario confirme el nombre en el archivo de correcciones."""
-    from .base import sugerir_nombre
-    if d.entidades is None:
-        return pd.DataFrame()
-    nits = d.entidades.index[d.entidades["fuente"] == "Sin nombre en ningún registro"]
-    h = d.hermes[d.hermes["entidad_documento"].isin(nits)]
-    if h.empty:
-        return pd.DataFrame()
-    g = h.groupby("entidad_documento").agg(proyectos=("codigo_hermes", "size"), sede=("sede", "first"),
-                                           nombre_proyecto=("nombre_proyecto", "first"))
-    g["sugerencia_a_confirmar"] = g["nombre_proyecto"].map(sugerir_nombre)
-    return g.reset_index().rename(columns={"entidad_documento": "nit"})
-
-
-def muestra_auditoria(p: pd.DataFrame, margen: float, confianza: float, semilla: int) -> dict[str, pd.DataFrame]:
-    """Muestra estratificada por sede de proyectos con regla de concordancia, para verificar
-    expedientes y estimar la tasa real de inconsistencia de estado."""
-    a = p[(p["origen"] == "Hermes y Quipu") & p["concordancia"].isin(
-        ["Concordante", "Pendiente Quipu", "Pendiente Hermes"])]
-    est = a.groupby("sede_final").agg(N=("codigo_hermes", "size"),
-                                      p=("inconsistencia_estado", "mean")).reset_index()
-    est = est.rename(columns={"sede_final": "estrato"})
-    plan = asignacion_neyman(est, margen, confianza)
-    rng = np.random.default_rng(semilla)
-    sel = []
-    for _, fila in plan.iterrows():
-        g = a[a["sede_final"] == fila["estrato"]]
-        idx = rng.choice(len(g), size=int(fila["n_h"]), replace=False)
-        sel.append(g.iloc[np.sort(idx)])
-    cols = ["sede_final", "codigo_hermes", "codigo_quipu", "empresa", "nombre_proyecto", "estado_hermes",
-            "q_estado", "concordancia", "fecha_fin_ejecucion", "q_fecha_fin"]
-    muestra = pd.concat(sel)[cols].reset_index(drop=True)
-    plan = plan.rename(columns={"estrato": "sede", "N": "N_proyectos", "p": "p_observada",
-                                "p_usada": "p_para_calculo", "S": "desv_estandar", "n_h": "n_muestra"})
-    plan.loc[len(plan)] = {"sede": "TOTAL", "N_proyectos": plan["N_proyectos"].sum(),
-                           "n_muestra": plan["n_muestra"].sum()}
-    return {"plan_muestra_auditoria": plan, "muestra_auditoria": muestra}
 
 
 # ----------------------------------------------------------------------------
@@ -750,29 +516,7 @@ def tabla_concordancia(conc: dict) -> pd.DataFrame:
     return c.merge(k[["sede", "kappa_IC95"]], on="sede", how="left")
 
 
-def tabla_discrepancias(disc: dict) -> pd.DataFrame:
-    t = disc["discrepancias_por_sede"]
-    principales = ["Estado inconsistente (pendiente en Hermes o en Quipu)", "Fecha de inicio distinta",
-                   "Documento del director distinto"]
-    t = t[t["indicador"].isin(principales)].copy()
-    t["valor"] = [_pct(*r) for r in t[["proporcion", "ic_inf", "ic_sup"]].values]
-    ancho = t.pivot(index="sede_final", columns="indicador", values="valor")[principales]
-    n = t.drop_duplicates("sede_final").set_index("sede_final")["n"]
-    ancho.insert(0, "proyectos_cruzados", n.astype(int))
-    orden = [x for x in ancho.index if x != "TOTAL"] + ["TOTAL"]
-    ancho = ancho.loc[orden].reset_index().rename(columns={"sede_final": "sede"})
-    pr = disc["pruebas_chi2_sede"].set_index("indicador")
-    fila = {"sede": "Chi-cuadrado sede x indicador: p-valor (V de Cramér)", "proyectos_cruzados": ""}
-    for ind in principales:
-        if ind in pr.index and pd.notna(pr.loc[ind, "p_valor"]):
-            mc = pr.loc[ind, "p_valor_monte_carlo"]
-            fila[ind] = (f"p = {pr.loc[ind, 'p_valor']:.4f}" + (f"; Monte Carlo p = {mc:.4f}" if pd.notna(mc) else "")
-                         + f" (V = {pr.loc[ind, 'v_cramer']:.2f})")
-    return pd.concat([ancho, pd.DataFrame([fila])], ignore_index=True)
-
-
-def _indicadores(d: DatosIntegrados, p: pd.DataFrame, cob: dict, conc: dict | None, disc: dict | None,
-                 plan: pd.DataFrame | None) -> pd.DataFrame:
+def _indicadores(d: DatosIntegrados, p: pd.DataFrame, cob: dict, conc: dict | None) -> pd.DataFrame:
     fq = cob["cobertura_quipu"].set_index("sede_final").loc["TOTAL"]
     fh = cob["cobertura_hermes"].set_index("sede_final").loc["TOTAL"]
     filas = [
@@ -788,16 +532,16 @@ def _indicadores(d: DatosIntegrados, p: pd.DataFrame, cob: dict, conc: dict | No
     if conc is not None:
         k = conc["kappa_liquidado"].set_index("sede").loc["TOTAL"]
         filas.append(("Kappa de Cohen, estado liquidado (IC 95 %)", f"{k['kappa']:.2f} ({k['ic_inf']:.2f} a {k['ic_sup']:.2f})"))
-    if disc is not None:
-        t = disc["discrepancias_por_sede"]
-        e = t[(t["indicador"].str.startswith("Estado")) & (t["sede_final"] == "TOTAL")].iloc[0]
-        filas.append(("Proyectos con estado inconsistente (IC 95 %)", f"{int(e['casos'])} - " + _pct(e["proporcion"], e["ic_inf"], e["ic_sup"])))
-    if plan is not None:
-        filas.append(("Muestra de auditoría (expedientes a revisar)", str(int(plan["n_muestra"].iloc[-1]))))
+        a = p[(p["origen"] == "Hermes y Quipu") & p["establecido"]]
+        from .estadistica import wilson
+        n_inc = int(a["inconsistencia_estado"].sum())
+        _, li, ls = wilson(n_inc, len(a), 0.95)
+        filas.append(("Proyectos con estado inconsistente (IC 95 %)",
+                      f"{n_inc} - {n_inc / len(a) * 100:.1f} % ({li * 100:.1f} a {ls * 100:.1f})"))
     return pd.DataFrame(filas, columns=["indicador", "valor"])
 
 
-def _lectura(d, ind: pd.DataFrame, conc, disc) -> str:
+def _lectura(d, ind: pd.DataFrame, conc) -> str:
     v = dict(ind.values)
     sede = d.sede or "toda la universidad"
     txt = f"""M0 INTEGRACIÓN Y CALIDAD - LECTURA DE RESULTADOS
@@ -808,7 +552,7 @@ Se unieron los reportes de Hermes (seguimiento técnico) y Quipu (financiero) co
 empresa + código Quipu, y se midió qué tan completos y coherentes son entre sí.
 - Etapa del proyecto en Hermes: de {v['Proyectos en Hermes (sin pruebas)']} proyectos, {v['  ... establecidos (ejecución, liquidación o liquidado)']} están establecidos
   (ejecución, liquidación o liquidado), {v['  ... en formulación']} están en formulación y {v['  ... no vigentes (salieron del ciclo de vida)']} ya no están vigentes
-  (salieron del ciclo de vida). Las cifras de cobertura, concordancia y discrepancias
+  (salieron del ciclo de vida). Las cifras de cobertura y concordancia
   se calculan solo con los establecidos: los otros no han existido como proyecto en ejecución.
 
 2. COBERTURA DEL CRUCE (hoja cobertura)
@@ -830,109 +574,49 @@ empresa + código Quipu, y se midió qué tan completos y coherentes son entre s
 - Inconsistentes: {v['Proyectos con estado inconsistente (IC 95 %)']}.
   "Pendiente Hermes": liquidado en Quipu pero abierto en Hermes. "Pendiente Quipu": lo contrario.
 - La hoja estados_cruzados muestra todas las etapas solo como descripción. Aparte, hay
-  {n_nv} proyectos no vigentes en Hermes (fuera del ciclo de vida) que siguen ACTIVOS en Quipu:
-  conviene cerrarlos en Quipu (hoja problemas_registro).
-"""
-    if disc is not None:
-        txt += """
-4. DISCREPANCIAS POR SEDE (hoja discrepancias)
-- Para cada sede, porcentaje de proyectos con estado inconsistente, fecha de inicio distinta y
-  documento del director distinto, con IC 95 %.
-- La última fila prueba si la sede se asocia con cada discrepancia (chi-cuadrado). La V de Cramér
-  mide la fuerza de esa asociación (0 a 1; menos de 0,1 es débil).
-- No se compara el valor del proyecto: Quipu lo sobreestima por la falla de vigencias.
-"""
-    if "Muestra de auditoría (expedientes a revisar)" in v:
-        txt += f"""
-5. MUESTRA DE AUDITORÍA (hoja muestra_auditoria)
-- {v['Muestra de auditoría (expedientes a revisar)']} expedientes elegidos al azar por sede (muestreo estratificado con asignación de
-  Neyman), suficientes para estimar la tasa real de inconsistencia con un margen de error de 5 %
-  y 95 % de confianza. Revisarlos permite saber cuál de los dos sistemas tiene el dato correcto.
+  {n_nv} proyectos no vigentes en Hermes (fuera del ciclo de vida) que siguen ACTIVOS en Quipu.
 """
     return txt
-
-
-def _lectura_semaforo(sem) -> str:
-    fin, liq = (t.set_index("sede").loc["TOTAL"] for t in sem)
-    n = int(fin["activos"])
-    if n == 0:
-        return ""
-    def pct(fila, cats):
-        return sum(fila[c] for c in cats) / n * 100
-    altas = ["4. ALERTA ALTA", "5. ALERTA DE EXTEMPORANEIDAD"]
-    return f"""
-6. SEMÁFORO DE LIQUIDACIÓN AL CORTE (hoja semaforo_corte)
-- Mismas categorías de la Matriz de Seguimiento a Proyectos de Extensión (instrumento propio): meses vencidos = días / 30
-  hasta la fecha de corte; 0 no vencido, baja <= 6, media <= 10, media alta <= 15, alta <= 25,
-  extemporaneidad > 25. Se aplica a los {n} proyectos activos en Hermes (formulación vigente o
-  establecidos sin liquidar).
-- Desde la FECHA FIN EJECUCION: {fin['0. NO VENCIDO']} no vencidos; {pct(fin, altas):.0f} % en alerta alta o extemporaneidad.
-- Desde la FECHA LIQUIDACION QUIPU (plazo normativo): {liq['0. NO VENCIDO']} dentro del plazo; {pct(liq, altas):.0f} % en alerta alta o
-  extemporaneidad.
-"""
 
 
 DESCRIPCIONES = {
     "indicadores_clave": "Resumen de una página con las cifras principales.",
     "cobertura": "Por sede: proyectos de cada sistema que encuentran su pareja en el otro (IC 95 %), y motivos de los no cruzados.",
-    "estados_cruzados": "Estado en Hermes (filas) frente a estado en Quipu (columnas), proyectos cruzados de todas las etapas (descriptivo).",
     "concordancia": "Por sede: clasificación de la concordancia de estados y kappa de Cohen (IC 95 %).",
-    "discrepancias": "Por sede, proyectos establecidos: porcentaje de discrepancias (IC 95 %) y prueba chi-cuadrado de asociación con la sede.",
-    "semaforo_corte": ("Semáforo de la Matriz de Seguimiento al corte, proyectos activos en Hermes, por sede: "
-                       "meses vencidos (días / 30) desde el fin de ejecución y desde la fecha de liquidación Quipu."),
-    "problemas_registro": "Conteo de problemas de registro detectados en Hermes y en Quipu.",
-    "entidades_sin_nombre": ("NIT sin nombre en ningún registro, con una sugerencia tomada del nombre del proyecto. "
-                             "Confirme y copie nit,nombre en data/raw/correcciones_entidades.csv."),
-    "muestra_auditoria": "Plan de muestreo por sede y lista de proyectos seleccionados al azar para revisar.",
     "diccionario_variables": ("Diccionario de las variables de análisis: columnas de origen, cálculo, tipo y escala de "
                               "medición, unidad, categorías y módulos que las usan."),
-    "descriptivo": ("Población de análisis (M3 a M5): resumen de variables numéricas (incluye asimetría y atípicos de "
-                    "Tukey), frecuencias de las categóricas, faltantes por columna original y correlaciones de Spearman."),
+    "descriptivo": ("Población de análisis (M1 a M3): resumen de variables numéricas (incluye asimetría y atípicos de "
+                    "Tukey) y frecuencias de las categóricas."),
 }
 
 
-def ejecutar(d: DatosIntegrados, confianza: float = 0.95, margen: float = 0.05,
-             semilla: int = 2026, carpeta=None) -> tuple[dict[str, pd.DataFrame], str]:
-    """Calidad e integración y, si se da `carpeta`, análisis descriptivo con sus figuras."""
+class Resultado:
+    def __init__(self, tablas, lectura):
+        self.tablas, self.lectura = tablas, lectura
+
+
+def ejecutar(d: DatosIntegrados, carpeta=None, confianza: float = 0.95) -> Resultado:
+    """Cobertura y concordancia del cruce, diccionario y descriptivo con su figura."""
     p = preparar(d)
     cob = cobertura(p, confianza)
     hay_cruce = (p["origen"] == "Hermes y Quipu").any()
     conc = concordancia(p, confianza) if hay_cruce else None
-    disc = discrepancias(p, confianza) if hay_cruce else None
-    aud = muestra_auditoria(p, margen, confianza, semilla) if hay_cruce else None
-    plan = aud["plan_muestra_auditoria"] if aud else None
 
-    ind = _indicadores(d, p, cob, conc, disc, plan)
+    ind = _indicadores(d, p, cob, conc)
     tablas = {"indicadores_clave": ind, "cobertura": tabla_cobertura(cob)}
     if hay_cruce:
-        tablas["estados_cruzados"] = conc["estados_cruzados"]
         tablas["concordancia"] = tabla_concordancia(conc)
-        tablas["discrepancias"] = tabla_discrepancias(disc)
-    sem = semaforo_corte(d)
-    tablas["semaforo_corte"] = sem
-    tablas["problemas_registro"] = problemas_registro(d, p)
-    sin_nombre = entidades_sin_nombre(d)
-    if len(sin_nombre):
-        tablas["entidades_sin_nombre"] = sin_nombre
-    if aud:
-        pl = plan[["sede", "N_proyectos", "p_observada", "n_muestra"]].copy()
-        pl["p_observada"] = pl["p_observada"].round(3)
-        tablas["muestra_auditoria"] = (pl, aud["muestra_auditoria"])
-    texto_desc = ""
     tablas["diccionario_variables"] = tabla_diccionario()
-    try:
-        from .m5_alerta import paso_datos
-        base, _ = paso_datos(d)
-        desc = describir(base)
-        tablas["descriptivo"] = (desc["numericas"], desc["categoricas"], desc["faltantes"], desc["correlaciones"])
-        if carpeta is not None:
-            figuras(desc, carpeta)
-        texto_desc = lectura_descriptivo(desc)
-    except Exception as e:  # p. ej., una sede sin proyectos terminados
-        texto_desc = f"\n7. ANÁLISIS DESCRIPTIVO\n- No se pudo calcular con este alcance ({e}).\n"
+    from .m3_alerta import paso_datos
+    base, _ = paso_datos(d)
+    desc = describir(base)
+    tablas["descriptivo"] = (desc["numericas"], desc["categoricas"])
+    if carpeta is not None:
+        carpeta.mkdir(parents=True, exist_ok=True)
+        figuras(desc, carpeta)
+    texto_desc = lectura_descriptivo(desc)
     notas = list(d.notas)
     if not hay_cruce:
-        notas.append("No hay proyectos cruzados entre Hermes y Quipu con este filtro: se omiten la "
-                     "concordancia, las discrepancias y la muestra de auditoría.")
-    texto = _lectura(d, ind, conc, disc) + _lectura_semaforo(sem) + texto_desc + "\nNOTAS\n" + "\n".join("- " + n for n in notas) + "\n"
-    return tablas, texto
+        notas.append("No hay proyectos cruzados entre Hermes y Quipu: se omite la concordancia.")
+    lectura = _lectura(d, ind, conc) + texto_desc + "\nNOTAS\n" + "\n".join("- " + n for n in notas) + "\n"
+    return Resultado(tablas, lectura)

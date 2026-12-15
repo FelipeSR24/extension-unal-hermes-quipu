@@ -1,4 +1,4 @@
-"""M5. Alerta temprana: pronóstico de la categoría del semáforo de liquidación en que se liquidará cada proyecto.
+"""M3. Alerta temprana: pronóstico de la categoría de la Matriz en que se liquidará cada proyecto.
 
 En lugar de un sí/no con un umbral elegido por el analista, se pronostica el TIEMPO hasta la
 liquidación con un modelo de supervivencia. De la curva de cada proyecto salen, en el lenguaje de
@@ -10,7 +10,7 @@ la Matriz de Seguimiento a Proyectos de Extensión (instrumento propio) (escala 
 - la categoría esperada (en la que cae la mediana pronosticada).
 
 Diseño
-- Población: la de M3 (proyectos establecidos que terminaron ejecución desde 2018). Tiempo =
+- Población: la de M1 (proyectos establecidos que terminaron ejecución desde 2018). Tiempo =
   días desde FECHA FIN EJECUCION hasta FECHA FIN PROCESO LIQUIDACION; los no liquidados son
   censurados. Así se usan también los proyectos recientes, sin descartar a nadie.
 - Variables: solo lo conocido al iniciar el proyecto (ver NOMBRES y CONJUNTOS).
@@ -18,17 +18,16 @@ Diseño
   terminaron antes, censurados en esa fecha) y se evalúa con los que terminaron después.
 - Selección de variables sin tocar la prueba: dentro del entrenamiento se ajusta con lo sabido
   el 1 de enero de 2021 y se valida con lo sabido el 1 de enero de 2023.
-- Modelos: referencia (AFT solo con el tipo de proyecto), AFT con el conjunto elegido
-  (distribución Weibull, log-normal o log-logística por AIC) y Cox con el mismo conjunto.
-- Evaluación en la prueba: índice C de concordancia (Harrell, IC por bootstrap); en tres momentos
-  del semáforo (al vencer el plazo, a los 6 y a los 15 meses de vencido), con solo proyectos que ya
-  cumplieron esa fecha: AUC, puntaje de Brier y calibración (intercepto y pendiente de Cox, 1958),
-  frente a una regresión logística entrenada para ese mismo momento (método del curso, que solo
-  puede usar proyectos que ya cumplieron la fecha); distribución pronosticada vs observada por
-  categoría (Kaplan-Meier).
-- Elección: AFT, salvo que Cox sea significativamente mejor (IC de la diferencia de C sin 0): el
-  AFT da una curva completa por proyecto y razones de tiempo fáciles de leer.
-- Alertas de Hermes (sensibilidad): ¿el número de alertas durante la ejecución mejora el índice C?
+- Modelos: referencia (AFT solo con el tipo de proyecto) y AFT con el conjunto elegido
+  (distribución Weibull, log-normal o log-logística por AIC). El complejo reemplaza a la
+  referencia solo si su ventaja de índice C en la validación interna tiene un IC 95 % bootstrap
+  que excluye 0 (parsimonia; Steyerberg, 2019, cap. 11).
+- Evaluación en la prueba, una sola vez: índice C de concordancia (Harrell, IC por bootstrap); en
+  tres momentos del semáforo (al vencer el plazo, a los 6 y a los 15 meses de vencido), con solo
+  proyectos que ya cumplieron esa fecha: AUC, puntaje de Brier y calibración (intercepto y
+  pendiente de Cox, 1958); distribución pronosticada vs observada por categoría (Kaplan-Meier).
+- Fuga: el índice C del modelo final se compara entre proyectos con y sin alerta de prórroga o
+  adición, porque la duración y el valor de Hermes son los vigentes, no los originales.
 - Producto: para cada proyecto vigente, su semáforo actual y su pronóstico, condicionado a que aún
   no se ha liquidado.
 """
@@ -42,21 +41,19 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from lifelines import CoxPHFitter, LogLogisticAFTFitter, LogNormalAFTFitter, WeibullAFTFitter
+from lifelines import LogLogisticAFTFitter, LogNormalAFTFitter, WeibullAFTFitter
 from lifelines.utils import concordance_index
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import KFold
 
 from .m0_datos import DatosIntegrados
-from .m1_capacidades import SMMLV, grupo_servicio, tipo_entidad
-from .m3_supervivencia import construir_poblacion
-from .m4_indicadores import codificar_directores
+from .m4_portafolio import SMMLV, grupo_servicio, tipo_entidad
+from .m1_tiempo import construir_poblacion
+from .m2_actores import codificar_directores
 from .base import CATEGORIAS, CORTAS, DIAS_MES, distribucion_km, limites_dias, plazo_dias, semaforo_actual
 
 SEMILLA = 2026
 CORTE_ENTRENAMIENTO = pd.Timestamp("2023-01-01")   # lo que se sabía en esta fecha entrena el modelo
 CORTE_INTERNO = pd.Timestamp("2021-01-01")         # validación interna dentro del entrenamiento
-INICIO_ALERTAS = pd.Timestamp("2022-07-01")        # fin desde aquí: al menos 8 meses con alertas
 B_BOOT = 300
 PRIOR = 2                    # suavizado del historial del director (proyectos ficticios a la media)
 MIN_NIVEL = 20               # categorías con menos proyectos en el entrenamiento se agrupan
@@ -95,11 +92,9 @@ DESCRIPCIONES = {
     "seleccion_variables": "Índice C de cada conjunto de variables en la validación interna (lo sabido en 2021 vs lo sabido en 2023).",
     "desempeno": "Por modelo, en la prueba: índice C (IC 95 % bootstrap) y diferencia con la referencia.",
     "momentos": ("AUC, Brier y calibración (intercepto y pendiente) en tres momentos del semáforo, con proyectos que ya "
-                 "cumplieron esa fecha; comparación con una regresión logística entrenada para cada momento."),
+                 "cumplieron esa fecha."),
     "categorias": "Distribución por categoría del semáforo: pronosticada (promedio) vs observada (Kaplan-Meier) en la prueba.",
-    "coeficientes": "Modelo final (todos los datos): razones de tiempo con IC 95 % (TR > 1 = tarda más que la referencia).",
-    "importancia": "Importancia por permutación en la prueba: cuánto baja el índice C al desordenar cada variable.",
-    "alertas": "Sensibilidad: ¿el número de alertas de Hermes durante la ejecución mejora el índice C?",
+    "fuga_prorrogas": "Índice C del modelo final en la prueba, con y sin alertas de prórroga o adición (posible fuga).",
     "pronostico_vigentes": "Por sede: proyectos vigentes por categoría esperada; y los 50 con mayor probabilidad de Alerta alta o más.",
 }
 
@@ -345,20 +340,18 @@ def paso_seleccion(b: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     t = pd.DataFrame(filas)
     t.attrs["n"] = (len(a), len(v))
     conjunto = t.loc[t["indice_C_validacion"].idxmax(), "conjunto_de_variables"]
-    # Modelo final elegido aquí, con la validación interna y sin mirar la prueba: referencia, AFT
-    # con el conjunto elegido y Cox con el mismo conjunto. Regla: el complejo reemplaza a la
-    # referencia solo si su ventaja de índice C en la validación interna tiene un IC 95 % bootstrap
-    # que excluye 0 (parsimonia; Steyerberg, 2019, cap. 11). La prueba se usa una sola vez, después.
+    # Modelo final elegido aquí, con la validación interna y sin mirar la prueba: referencia y AFT
+    # con el conjunto elegido. Regla: el complejo reemplaza a la referencia solo si su ventaja de
+    # índice C en la validación interna tiene un IC 95 % bootstrap que excluye 0 (parsimonia;
+    # Steyerberg, 2019, cap. 11). La prueba se usa una sola vez, después.
     mods = {NOMBRE_REF: ajustar(a, Ta, Ea, REFERENCIA, "AFT", "Log-logística", NOMBRE_REF)}
     aft = ajustar(a, Ta, Ea, conjunto, "AFT")
     mods[aft.nombre] = aft
-    mods["Cox"] = ajustar(a, Ta, Ea, conjunto, "Cox")
     rng = np.random.default_rng(SEMILLA)
     idx = [rng.integers(0, len(Tv), len(Tv)) for _ in range(B_BOOT)]
     punt = {n: mediana(m.supervivencia(v)) for n, m in mods.items()}
     boot = {n: np.array([concordance_index(Tv[i], sc[i], Ev[i]) for i in idx]) for n, sc in punt.items()}
-    d_cox = boot["Cox"] - boot[aft.nombre]
-    complejo = "Cox" if np.percentile(d_cox, 2.5) > 0 else aft.nombre
+    complejo = aft.nombre
     d_ref = boot[complejo] - boot[NOMBRE_REF]
     elegido = complejo if np.percentile(d_ref, 2.5) > 0 else NOMBRE_REF
     comp = pd.DataFrame([{"modelo": n, "indice_C_validacion_interna": round(concordance_index(Tv, sc, Ev), 3),
@@ -367,8 +360,8 @@ def paso_seleccion(b: pd.DataFrame) -> tuple[pd.DataFrame, str]:
                           f"{np.mean(boot[n] - boot[NOMBRE_REF]):+.3f} ({np.percentile(boot[n] - boot[NOMBRE_REF], 2.5):+.3f} a "
                           f"{np.percentile(boot[n] - boot[NOMBRE_REF], 97.5):+.3f})",
                           "elegido": "Sí" if n == elegido else ""} for n, sc in punt.items()])
-    t.attrs.update(eleccion=comp, elegido_tipo=("referencia" if elegido == NOMBRE_REF else
-                                                ("Cox" if elegido == "Cox" else "AFT")), complejo=complejo)
+    t.attrs.update(eleccion=comp, elegido_tipo=("referencia" if elegido == NOMBRE_REF else "AFT"),
+                   complejo=complejo)
     return t, conjunto
 
 
@@ -405,22 +398,6 @@ def calibracion(y: np.ndarray, p: np.ndarray) -> dict:
     return out
 
 
-def logistica_momento(entreno: pd.DataFrame, y: np.ndarray, prueba: pd.DataFrame, conjunto: str):
-    """Probabilidad de estar liquidado en un momento fijo con una regresión logística (método visto en
-    Métodos de Regresión y Aprendizaje Automático) con las mismas variables del modelo de supervivencia."""
-    import statsmodels.api as sm
-    if len(y) < 100 or y.sum() < 10 or (len(y) - y.sum()) < 10:
-        return None
-    X, ref = matriz(entreno, conjunto)
-    Xp, _ = matriz(prueba, conjunto, ref)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        mod = sm.GLM(y, sm.add_constant(X, has_constant="add"), family=sm.families.Binomial())
-        # Penalización ridge mínima (como el AFT) para que categorías raras no den estimaciones infinitas
-        res = mod.fit_regularized(alpha=PENALIZACION / len(y), L1_wt=0.0)
-    return np.asarray(mod.predict(res.params, sm.add_constant(Xp, has_constant="add")))
-
-
 def paso_modelos(b: pd.DataFrame, conjunto: str, corte, elegido_tipo: str = "referencia") -> Evaluacion:
     """Reentrena con todo el entrenamiento y evalúa una sola vez en la prueba. El modelo final ya
     viene elegido por la validación interna (elegido_tipo); la prueba no interviene en la decisión."""
@@ -430,7 +407,6 @@ def paso_modelos(b: pd.DataFrame, conjunto: str, corte, elegido_tipo: str = "ref
     modelos = {NOMBRE_REF: ajustar(tr, Ttr, Etr, REFERENCIA, "AFT", "Log-logística", NOMBRE_REF)}
     aft = ajustar(tr, Ttr, Etr, conjunto, "AFT")
     modelos[aft.nombre] = aft
-    modelos["Cox"] = ajustar(tr, Ttr, Etr, conjunto, "Cox")
     S = {n: m.supervivencia(te) for n, m in modelos.items()}
     rng = np.random.default_rng(SEMILLA)
     idx = [rng.integers(0, len(Tte), len(Tte)) for _ in range(B_BOOT)]
@@ -446,31 +422,20 @@ def paso_modelos(b: pd.DataFrame, conjunto: str, corte, elegido_tipo: str = "ref
                       "diferencia_vs_referencia": "" if n == NOMBRE_REF else
                       f"{c - c_ref:+.3f} ({np.percentile(dif, 2.5):+.3f} a {np.percentile(dif, 97.5):+.3f})"})
     des = pd.DataFrame(filas)
-    d_cox = boot["Cox"] - boot[aft.nombre]
-    complejo = "Cox" if elegido_tipo == "Cox" else aft.nombre
-    elegido = {"referencia": NOMBRE_REF, "Cox": "Cox", "AFT": aft.nombre}[elegido_tipo]
+    complejo = aft.nombre
+    elegido = {"referencia": NOMBRE_REF, "AFT": aft.nombre}[elegido_tipo]
     des["elegido"] = np.where(des["modelo"] == elegido, "Sí", "")
-    boot["_cox_menos_aft"] = d_cox
     boot["_complejo"] = complejo
 
     # Momentos del semáforo: solo proyectos que ya cumplieron esa fecha (sin censura)
     plazo = te["plazo_dias"].to_numpy(float)
     lim = limites_dias(plazo)
-    lim_tr = limites_dias(tr["plazo_dias"].to_numpy(float))
     mom = []
     for k, nombre in MOMENTOS:
         hasta = lim[:, k]
         elig = (te["fecha_fin_ejecucion"] + pd.to_timedelta(hasta, "D") <= pd.Timestamp(corte)).to_numpy()
         y = ((Ete == 1) & (Tte <= hasta))[elig].astype(int)
-        pron = {n: 1 - _S_en(S[n][elig], hasta[elig][:, None])[:, 0] for n in dict.fromkeys((elegido, NOMBRE_REF, complejo))}
-        # Comparación con el método del curso: regresión logística entrenada para este momento, con
-        # los proyectos de entrenamiento que ya lo habían cumplido el 1-ene-2023 y las mismas variables
-        h_tr = lim_tr[:, k]
-        el_tr = (tr["fecha_fin_ejecucion"] + pd.to_timedelta(h_tr, "D") <= CORTE_ENTRENAMIENTO).to_numpy()
-        y_tr = ((Etr == 1) & (Ttr <= h_tr))[el_tr].astype(int)
-        p_log = logistica_momento(tr[el_tr], y_tr, te[elig], modelos[elegido].conjunto)   # mismas variables que el modelo final
-        if p_log is not None:
-            pron[f"Regresión logística a este momento ({int(el_tr.sum())} proyectos de entrenamiento)"] = p_log
+        pron = {n: 1 - _S_en(S[n][elig], hasta[elig][:, None])[:, 0] for n in dict.fromkeys((elegido, NOMBRE_REF))}
         for n, p in pron.items():
             mom.append({"momento": nombre, "modelo": n, "proyectos": int(elig.sum()),
                         "liquidado_observado_%": round(y.mean() * 100, 1),
@@ -486,89 +451,12 @@ def paso_modelos(b: pd.DataFrame, conjunto: str, corte, elegido_tipo: str = "ref
     return Evaluacion(modelos, S, des, momentos, categorias, elegido, boot)
 
 
-def coeficientes(m: Modelo) -> pd.DataFrame:
-    s = m.fitter.summary
-    if m.familia == "AFT":
-        loc = {"Log-logística": "alpha_", "Weibull": "lambda_", "Log-normal": "mu_"}[m.distribucion]
-        s = s.loc[loc]
-        col, mas, menos = "razon_de_tiempo", "Tarda más", "Tarda menos"
-    else:
-        col, mas, menos = "HR", "Se liquida más rápido", "Se liquida más lento"
-    s = s[s.index != "Intercept"]
-    t = pd.DataFrame({"variable": [m.ref["mapa"][c][0] for c in s.index], "categoria": [m.ref["mapa"][c][1] for c in s.index],
-                      col: s["exp(coef)"].values, "ic95_inf": s["exp(coef) lower 95%"].values,
-                      "ic95_sup": s["exp(coef) upper 95%"].values, "p_valor": s["p"].values})
-    t["lectura"] = np.where(t["p_valor"] >= 0.05, "Sin diferencia significativa", np.where(t[col] > 1, mas, menos))
-    return t.round({col: 3, "ic95_inf": 3, "ic95_sup": 3, "p_valor": 4})
-
-
-def paso_importancia(b: pd.DataFrame, ev: Evaluacion, repeticiones: int = 5) -> pd.DataFrame:
-    te = b[b["prueba"]]
-    m = ev.modelos[ev.elegido]
-    T, E = te["dias"].to_numpy(float), te["evento"].to_numpy(int)
-    base = concordance_index(T, mediana(m.supervivencia(te)), E)
-    cat, num = CONJUNTOS[m.conjunto]
-    rng = np.random.default_rng(SEMILLA)
-    filas = []
-    for v in cat + num:
-        caidas = []
-        for _ in range(repeticiones):
-            p = te.copy()
-            p[v] = rng.permutation(p[v].to_numpy())
-            caidas.append(base - concordance_index(T, mediana(m.supervivencia(p)), E))
-        filas.append({"variable": NOMBRES.get(v, v), "caida_indice_C": np.mean(caidas), "de": np.std(caidas)})
-    return pd.DataFrame(filas).sort_values("caida_indice_C", ascending=False).round(4)
-
-
 # ----------------------------------------------------------------------------
-# Paso 3. Sensibilidad: alertas de Hermes
+# Paso 3. Fuga por prórrogas y adiciones
 # ----------------------------------------------------------------------------
 
 TIPOS_ALERTA = {"retraso": ["ALERTAS RETRASO TECNICO", "ALERTAS RETRASO FINANCIERO"], "prorrogas": ["ALERTA PRORROGAS"],
                 "adiciones": ["ALERTA ADICIONES"]}
-
-
-def paso_alertas(d: DatosIntegrados, b: pd.DataFrame, conjunto: str) -> pd.DataFrame | None:
-    """Proyectos que terminaron desde julio de 2022: índice C por validación cruzada (5 partes, las
-    mismas para todos) del modelo al inicio, del mismo modelo más el número de alertas (ALERTA
-    OBSERVADA con FECHA DE OBSERVACION entre el inicio y el fin) y de las alertas solas."""
-    if d.alertas is None:
-        return None
-    s = b[b["fecha_fin_ejecucion"] >= INICIO_ALERTAS].copy()
-    if len(s) < 200 or s["evento"].sum() < 30:
-        return None
-    a = d.alertas.merge(s[["codigo_hermes", "fecha_inicio", "fecha_fin_ejecucion"]], on="codigo_hermes")
-    a = a[(a["fecha_evento"] >= a["fecha_inicio"]) & (a["fecha_evento"] <= a["fecha_fin_ejecucion"])]
-    s["al_total"] = np.log1p(s["codigo_hermes"].map(a.groupby("codigo_hermes").size()).fillna(0))
-    for k, tipos in TIPOS_ALERTA.items():
-        s["al_" + k] = np.log1p(s["codigo_hermes"].map(a[a["tipo_alerta"].isin(tipos)].groupby("codigo_hermes").size()).fillna(0))
-    al = ["al_total"] + ["al_" + k for k in TIPOS_ALERTA]
-    T, E = s["dias"].to_numpy(float), s["evento"].to_numpy(int)
-    oof = {"Modelo al inicio": np.zeros(len(s)), "Modelo al inicio + alertas": np.zeros(len(s))}
-    for tr_i, va_i in KFold(5, shuffle=True, random_state=SEMILLA).split(s):
-        tr, va = s.iloc[tr_i], s.iloc[va_i]
-        m0 = ajustar(tr, T[tr_i], E[tr_i], conjunto, "AFT", "Log-logística")
-        m1 = ajustar(tr, T[tr_i], E[tr_i], conjunto, "AFT", "Log-logística", extra=al)
-        oof["Modelo al inicio"][va_i] = mediana(m0.supervivencia(va))
-        oof["Modelo al inicio + alertas"][va_i] = mediana(m1.supervivencia(va))
-    puntajes = {**oof, "Solo número de alertas": s["al_total"].to_numpy()}   # puntaje = tiempo: más alertas, más tiempo
-    rng = np.random.default_rng(SEMILLA)
-    idx = [rng.integers(0, len(T), len(T)) for _ in range(B_BOOT)]
-    boot = {n: np.array([concordance_index(T[i], v[i], E[i]) for i in idx]) for n, v in puntajes.items()}
-    c0 = concordance_index(T, oof["Modelo al inicio"], E)
-    filas = []
-    for n, v in puntajes.items():
-        dif = boot[n] - boot["Modelo al inicio"]
-        c = concordance_index(T, v, E)
-        filas.append({"modelo": n, "proyectos": len(s), "indice_C": round(c, 3),
-                      "C_IC95": f"{np.percentile(boot[n], 2.5):.3f} a {np.percentile(boot[n], 97.5):.3f}",
-                      "diferencia_vs_modelo_al_inicio": "" if n == "Modelo al inicio" else
-                      f"{c - c0:+.3f} ({np.percentile(dif, 2.5):+.3f} a {np.percentile(dif, 97.5):+.3f})"})
-    t = pd.DataFrame(filas)
-    dif = boot["Modelo al inicio + alertas"] - boot["Modelo al inicio"]
-    t.attrs.update(con_alertas=round((s["al_total"] > 0).mean() * 100, 1), significativa=bool(np.percentile(dif, 2.5) > 0),
-                   dif=float(concordance_index(T, oof["Modelo al inicio + alertas"], E) - c0))
-    return t
 
 
 def paso_fuga(d: DatosIntegrados, b: pd.DataFrame, ev: Evaluacion) -> pd.DataFrame | None:
@@ -669,281 +557,61 @@ def fig_categorias(ev: Evaluacion):
     return fig
 
 
-def fig_momentos(ev: Evaluacion):
-    """Liquidado observado vs pronosticado en tres momentos del semáforo."""
-    _estilo()
-    m = ev.momentos[ev.momentos["modelo"] == ev.elegido]
-    x = np.arange(len(m))
-    fig, ax = plt.subplots(figsize=(7.5, 3.6))
-    ax.bar(x - 0.2, m["liquidado_observado_%"], 0.4, color="#9e9e9e", label="Observado")
-    ax.bar(x + 0.2, m["liquidado_pronosticado_%"], 0.4, color="#1f4e79", label="Pronosticado")
-    for i, (_, r) in enumerate(m.iterrows()):
-        ax.text(i, max(r["liquidado_observado_%"], r["liquidado_pronosticado_%"]) + 2,
-                f"AUC {r['AUC']:.2f}\n(n = {r['proyectos']})", ha="center", fontsize=7.5)
-    ax.set_xticks(x)
-    ax.set_xticklabels(["Al vencer\nel plazo", "6 meses de vencido\n(fin de Alerta baja)",
-                        "15 meses de vencido\n(entra a Alerta alta)"], fontsize=8)
-    ax.set_ylim(0, 105); ax.set_ylabel("% liquidado")
-    ax.set_title("¿Acierta el pronóstico? Prueba con proyectos que ya cumplieron cada fecha", fontsize=9)
-    ax.legend(frameon=False, fontsize=8, loc="upper left"); ax.grid(alpha=0.3, axis="y")
-    fig.tight_layout()
-    return fig
-
-
-def fig_coeficientes(t: pd.DataFrame, familia: str):
-    from .m3_supervivencia import fig_modelo
-    tt = t.copy()
-    tt["variable"] = tt["variable"].str.replace(r" \(.*$", "", regex=True)
-    return fig_modelo(tt, "Cox" if familia == "Cox" else "AFT")
-
-
-def fig_importancia(imp: pd.DataFrame):
-    _estilo()
-    t = imp.iloc[::-1].copy()
-    t["variable"] = t["variable"].str.replace(r" \(.*$", "", regex=True)
-    fig, ax = plt.subplots(figsize=(7, 0.3 * len(t) + 1.2))
-    ax.barh(t["variable"], t["caida_indice_C"], xerr=t["de"], color="#1f4e79", alpha=0.85, ecolor="#888888")
-    ax.axvline(0, color="k", lw=0.7)
-    ax.set_xlabel("Caída del índice C al desordenar la variable (prueba)")
-    ax.set_title("Importancia de cada variable (permutación)", fontsize=9.5)
-    ax.grid(alpha=0.3, axis="x")
-    fig.tight_layout()
-    return fig
-
-
 # ----------------------------------------------------------------------------
 # Ejecución
 # ----------------------------------------------------------------------------
 
-def paso_evaluar_sede(b: pd.DataFrame, ev: Evaluacion, sede: str) -> pd.DataFrame:
-    te = b[b["prueba"]]
-    m = (te["sede"] == sede).to_numpy()
-    T, E = te["dias"].to_numpy(float)[m], te["evento"].to_numpy(int)[m]
-    filas = []
-    if m.sum() >= 20 and E.sum() >= 5:
-        rng = np.random.default_rng(SEMILLA)
-        idx = [rng.integers(0, len(T), len(T)) for _ in range(B_BOOT)]
-        for n, S in ev.S.items():
-            sc = mediana(S[m])
-            boot = [concordance_index(T[i], sc[i], E[i]) for i in idx if E[i].sum() > 1]
-            filas.append({"modelo": n, "proyectos_de_prueba_en_la_sede": int(m.sum()),
-                          "indice_C": round(concordance_index(T, sc, E), 3),
-                          "C_IC95": f"{np.percentile(boot, 2.5):.3f} a {np.percentile(boot, 97.5):.3f}"})
-    return pd.DataFrame(filas)
-
-
-def ejecutar(d: DatosIntegrados, carpeta: Path, d_modelo: DatosIntegrados | None = None) -> Resultado:
-    """d: datos del alcance pedido. d_modelo: datos con los que se entrena (con una sede conviene
-    pasar los nacionales: más ejemplos) y se evalúa luego en los proyectos de la sede."""
-    dm = d_modelo if d_modelo is not None else d
-    b, datos = paso_datos(dm)
-    if b["prueba"].sum() < 80 or (~b["prueba"]).sum() < 150:
-        texto = ("M5 ALERTA TEMPRANA\nNo hay suficientes proyectos para entrenar y validar el modelo con este alcance. "
-                 "Ejecute el análisis nacional; el modelo nacional puede aplicarse luego a la sede.\n")
-        return Resultado({"datos": datos}, [], texto)
+def ejecutar(d: DatosIntegrados, carpeta: Path) -> Resultado:
+    b, datos = paso_datos(d)
     seleccion, conjunto = paso_seleccion(b)
-    ev = paso_modelos(b, conjunto, dm.fecha_corte, seleccion.attrs["elegido_tipo"])
-    fuga = paso_fuga(dm, b, ev)
-    imp = paso_importancia(b, ev)
-    alertas = paso_alertas(dm, b, conjunto)
-    lista, resumen, final = paso_vigentes(dm, b, ev)
-    coef = coeficientes(final)
-    sede_eval = None
-    if d.sede is not None and dm.sede is None:
-        sede_eval = paso_evaluar_sede(b, ev, d.sede)
-        lista = lista[lista["sede"] == d.sede].reset_index(drop=True)
-        resumen = resumen[resumen["sede"] == d.sede]
+    ev = paso_modelos(b, conjunto, d.fecha_corte, seleccion.attrs["elegido_tipo"])
+    fuga = paso_fuga(d, b, ev)
+    lista, resumen, final = paso_vigentes(d, b, ev)
 
     carpeta.mkdir(parents=True, exist_ok=True)
-    figuras = []
-    for fig, nombre in ((fig_categorias(ev), "1_categorias_pronostico_vs_observado.png"),
-                        (fig_momentos(ev), "2_aciertos_por_momento.png"),
-                        (fig_coeficientes(coef, final.familia), "3_factores.png"),
-                        (fig_importancia(imp), "4_importancia.png")):
-        figuras.append(carpeta / nombre); fig.savefig(figuras[-1]); plt.close(fig)
+    fig = fig_categorias(ev)
+    figuras = [carpeta / "1_categorias_pronostico_vs_observado.png"]
+    fig.savefig(figuras[-1]); plt.close(fig)
 
     tablas = {"datos": datos, "seleccion_variables": seleccion, "eleccion_modelo": seleccion.attrs["eleccion"],
-              "desempeno": ev.desempeno, "momentos": ev.momentos,
-              "categorias": ev.categorias, "coeficientes": coef, "importancia": imp}
-    if alertas is not None:
-        tablas["alertas"] = alertas
+              "desempeno": ev.desempeno, "momentos": ev.momentos, "categorias": ev.categorias}
     if fuga is not None:
         tablas["fuga_prorrogas"] = fuga
-    if sede_eval is not None and len(sede_eval):
-        tablas["desempeno_sede"] = sede_eval
     tablas["pronostico_vigentes"] = (resumen, lista.head(50))
-    lectura = _lectura(d, datos, seleccion, conjunto, ev, coef, imp, alertas, lista, resumen, sede_eval)
+    lectura = _lectura(d, datos, seleccion, conjunto, ev, fuga, lista, resumen)
     return Resultado(tablas, figuras, lectura, lista)
 
 
-def _texto_situacion(lista: pd.DataFrame, corte) -> str:
-    ej = lista["fecha_fin_ejecucion"] > corte
-    te = ~ej
-    def media(m):
-        return lista.loc[m, "prob_alta_o_extemporanea_%"].mean() if m.any() else float("nan")
-    return (f"- En ejecución (aún no terminan): {int(ej.sum())}; probabilidad media de Alerta alta o más: {media(ej):.0f} %.\n"
-            f"  Ya terminados sin liquidar: {int(te.sum())}; {media(te):.0f} %. Los terminados hace tiempo ya están\n"
-            "  vencidos, así que su pronóstico parte de ese atraso (se condiciona a lo que ya pasó).")
-
-
-def _texto_vs_referencia(ev: Evaluacion) -> str:
-    if ev.elegido == NOMBRE_REF:
-        c = ev.boot["_complejo"]
-        dif = ev.boot[c] - ev.boot[NOMBRE_REF]
-        return (f"- En la prueba, {c} tampoco ordena mejor que la referencia (diferencia de índice C: IC 95 % de\n"
-                f"  {np.percentile(dif, 2.5):+.3f} a {np.percentile(dif, 97.5):+.3f}, incluye 0). Por parsimonia, el modelo final es la\n"
-                "  referencia: solo el tipo de proyecto (modalidad, valor y duración). Con igual discriminación usa menos\n"
-                "  parámetros y sus probabilidades son menos extremas.\n"
-                "  La decisión se tomó con la validación interna (dentro del entrenamiento); la prueba se usó una sola\n"
-                "  vez, para medir el desempeño del modelo ya elegido.\n")
-    dif = ev.boot[ev.elegido] - ev.boot[NOMBRE_REF]
-    if np.percentile(dif, 2.5) > 0:
-        return "- El modelo elegido mejora significativamente a la referencia (solo tipo de proyecto).\n"
-    return ("- Frente a la referencia la mejora no es significativa: casi toda la capacidad de pronóstico viene\n"
-            "  del tipo de proyecto (modalidad, valor y duración). Las variables de contrato aportan poco en la prueba,\n"
-            "  aunque en la validación interna sí mejoraban; se conservan porque no empeoran el pronóstico.\n")
-
-
-def _texto_calibracion(ev: Evaluacion) -> str:
-    m = ev.momentos[ev.momentos["modelo"] == ev.elegido]
-    dif = (m["liquidado_pronosticado_%"] - m["liquidado_observado_%"]).abs().max()
-    auc = m["AUC"].mean()
-    t = (f"el pronóstico se acerca a lo observado (diferencia máxima de {dif:.0f} puntos)" if dif <= 8
-         else f"hay diferencias de hasta {dif:.0f} puntos entre lo pronosticado y lo observado")
-    return (t + f"; el AUC promedio en los tres momentos es {auc:.2f} ("
-            + ("capacidad moderada de distinguir proyectos" if auc < 0.75 else "buena capacidad de distinguir proyectos")
-            + "). " + (f"La pendiente de calibración baja a {m['pendiente_calibracion'].min():.2f} en el momento más lejano: "
-                       "a largo plazo las probabilidades individuales son demasiado extremas (el promedio sí acierta), "
-                       "así que deben leerse como un orden de riesgo más que como probabilidades exactas. "
-                       if m["pendiente_calibracion"].min() < 0.8 else "")
-            + "El comportamiento cambia con los años: conviene reentrenar el modelo en cada corte.")
-
-
-def _lectura(d, datos, seleccion, conjunto, ev, coef, imp, alertas, lista, resumen, sede_eval) -> str:
-    alcance = d.sede or "toda la universidad"
-    if sede_eval is not None:
-        alcance += " (modelo entrenado con toda la universidad y aplicado a la sede)"
+def _lectura(d, datos, seleccion, conjunto, ev, fuga, lista, resumen) -> str:
+    sel = seleccion.set_index("conjunto_de_variables")
+    ele = seleccion.attrs["eleccion"].set_index("modelo")
     des = ev.desempeno.set_index("modelo")
-    dt = datos.set_index("parte")
-    cat = ev.categorias.set_index("categoria")
-    mom = ev.momentos[ev.momentos["modelo"] == ev.elegido].set_index("momento")
-    d_cox = ev.boot["_cox_menos_aft"]
-    col = "razon_de_tiempo" if "razon_de_tiempo" in coef else "HR"
-    sig = coef[coef["p_valor"] < 0.05]
-    txt = f"""M5 ALERTA TEMPRANA: PRONÓSTICO DEL SEMÁFORO DE LIQUIDACIÓN - LECTURA DE RESULTADOS
-Alcance: {alcance}. Corte de datos: {d.fecha_corte.date()}.
+    eleg = ev.elegido
+    fila = des.loc[eleg]
+    na, nv = seleccion.attrs["n"]
+    fuga_txt = ""
+    if fuga is not None and len(fuga) == 3 and fuga["indice_C"].notna().all():
+        fuga_txt = (f"- Fuga por prórrogas: índice C {fuga.iloc[0]['indice_C']:.3f} con alerta de prórroga o adición "
+                    f"frente a {fuga.iloc[1]['indice_C']:.3f} sin ella (hoja fuga_prorrogas): la duración vigente "
+                    "beneficia al modelo en los proyectos modificados.\n")
+    return f"""M3 ALERTA TEMPRANA - LECTURA DE RESULTADOS
+Corte de datos: {d.fecha_corte.date()}.
 
-1. QUÉ SE PRONOSTICA Y POR QUÉ ASÍ
-- No se usa un umbral elegido por el analista. Se pronostica el TIEMPO hasta la liquidación y se
-  traduce al semáforo de la Matriz de Seguimiento a Proyectos de Extensión (instrumento propio), contando desde el plazo normativo:
-    - Tiempo: días desde FECHA FIN EJECUCION hasta FECHA FIN PROCESO LIQUIDACION (Hermes).
-    - Plazo normativo: FECHA LIQUIDACION QUIPU - FECHA FIN EJECUCION (60 días sin contrato;
-      6 meses con entidad contratante).
-    - Categorías: dentro del plazo; baja (<= 6 meses de vencido), media (<= 10), media alta (<= 15),
-      alta (<= 25) y extemporaneidad (> 25); meses = días / 30, como en la matriz.
-- Cada proyecto recibe la probabilidad de liquidarse en cada categoría; la norma es el punto cero.
-- Es un modelo de supervivencia: usa también los proyectos que aún no se liquidan (censurados),
-  sin descartar a los recientes.
+1. PREGUNTA
+¿Se puede anticipar, al iniciar un proyecto, en qué categoría de la Matriz se liquidará?
 
-2. DATOS Y VALIDACIÓN TEMPORAL (hoja datos)
-- Entrenamiento: {int(dt.iloc[0]['proyectos'])} proyectos que terminaron antes de 2023, con lo que se sabía el
-  1 de enero de 2023 ({int(dt.iloc[0]['liquidados'])} liquidados, {int(dt.iloc[0]['censurados'])} censurados).
-- Prueba: {int(dt.iloc[1]['proyectos'])} que terminaron desde 2023, con lo sabido al corte ({int(dt.iloc[1]['liquidados'])} liquidados).
-- Así se usa el modelo en la práctica: con el pasado se pronostica el futuro.
+2. VALIDACIÓN INTERNA (hojas seleccion_variables y eleccion_modelo)
+- Partición temporal: entrena con fin antes de 2021 ({na}), valida con 2021-2022 ({nv}); la prueba
+  (fin desde 2023) se usa una sola vez al final.
+- Conjunto elegido: {conjunto} (índice C {sel.loc[conjunto, 'indice_C_validacion']:.3f}).
+- Modelo final: {eleg} (ver eleccion_modelo; el complejo reemplaza a la referencia solo si su
+  ventaja tiene IC bootstrap que excluye 0).
 
-3. QUÉ VARIABLES USAR (hoja seleccion_variables)
-- Dentro del entrenamiento se ajustó con lo sabido en 2021 ({seleccion.attrs['n'][0]} proyectos) y se validó con lo
-  sabido en 2023 ({seleccion.attrs['n'][1]}). Índice C en esa validación interna:
+3. PRUEBA, UNA SOLA VEZ (hojas desempeno, momentos y categorias; figura 1)
+- Índice C en la prueba: {fila['indice_C']:.3f} (IC 95 %: {fila['C_IC95']}).
+- La hoja momentos da AUC, Brier y calibración en tres momentos del semáforo.
+{fuga_txt}
+4. PROYECTOS VIGENTES (hoja pronostico_vigentes y CSV)
+- {len(lista)} proyectos vigentes con pronóstico condicionado a que no se han liquidado; los 50 de
+  mayor probabilidad de Alerta alta o extemporaneidad están en la hoja.
 """
-    for _, f in seleccion.iterrows():
-        txt += f"  - {f['conjunto_de_variables']}: {f['indice_C_validacion']:.3f}\n"
-    final = ev.modelos[ev.elegido].conjunto
-    txt += (f'- Conjunto elegido en la validación interna: "{conjunto}".'
-            + (f' Modelo final: "{final}" (sección 4).' if final != conjunto else "") + "\n"
-            + "- Variables del modelo final, con su columna original de Hermes:\n")
-    for v in sum(CONJUNTOS[final], []):
-        txt += f"  - {NOMBRES.get(v, v)}\n"
-    txt += f"""
-4. MODELOS Y DESEMPEÑO EN LA PRUEBA (hoja desempeno)
-- Índice C: probabilidad de que, entre dos proyectos, el modelo pronostique más tiempo al que de
-  verdad tardó más (0,5 = azar; 0,7 aceptable). IC 95 % por bootstrap ({B_BOOT} remuestreos).
-"""
-    for m, f in des.iterrows():
-        txt += f"  - {m}: C = {f['indice_C']:.3f} ({f['C_IC95']})" + (f"; frente a la referencia {f['diferencia_vs_referencia']}" if f['diferencia_vs_referencia'] else "") + "\n"
-    txt += (f"- Cox menos AFT: {np.mean(d_cox):+.3f} (IC 95 %: {np.percentile(d_cox, 2.5):+.3f} a {np.percentile(d_cox, 97.5):+.3f}). "
-            + ("Cox es significativamente mejor y se elige." if ev.elegido == "Cox" else
-               ("El AFT es significativamente mejor que Cox" if np.percentile(d_cox, 97.5) < 0 else "Cox no es significativamente mejor")
-               + ", así que se usa el AFT: da una curva completa por proyecto\n  y razones de tiempo fáciles de leer.")
-            + f"\n- Modelo elegido: {ev.elegido}.\n" + _texto_vs_referencia(ev))
-    txt += """
-5. ¿ACIERTA EL PRONÓSTICO? (hojas momentos y categorias, figuras 1 y 2)
-- En tres momentos del semáforo, con proyectos de prueba que ya cumplieron esa fecha:
-"""
-    todos = ev.momentos.set_index("momento")
-    for nombre, r in mom.iterrows():
-        txt += (f"  - {nombre}: liquidado {r['liquidado_observado_%']:.0f} % real vs {r['liquidado_pronosticado_%']:.0f} % "
-                f"pronosticado; AUC {r['AUC']:.2f}; Brier {r['Brier']:.3f}; pendiente de calibración "
-                f"{r['pendiente_calibracion']:.2f} ({r['proyectos']} proyectos).\n")
-        lg = todos.loc[[nombre]]
-        lg = lg[lg["modelo"].str.startswith("Regresión logística")]
-        if len(lg):
-            g = lg.iloc[0]
-            txt += (f"    Regresión logística entrenada solo para ese momento: AUC {g['AUC']:.2f}; Brier {g['Brier']:.3f}; "
-                    f"pronostica {g['liquidado_pronosticado_%']:.0f} %.\n")
-    txt += ("- Brier: error cuadrático medio de la probabilidad (0 = perfecto). Pendiente de calibración (Cox, 1958):\n"
-            "  1 = las probabilidades tienen la escala correcta; menor que 1, son demasiado extremas.\n"
-            "- La regresión logística (vista en el curso) necesita un modelo por momento y solo puede aprender de\n"
-            "  proyectos que ya cumplieron esa fecha; el modelo de supervivencia da los tres momentos y las seis\n"
-            "  categorías con un solo ajuste y aprovecha los censurados. Si sus AUC son parecidos, la ventaja del\n"
-            "  modelo de supervivencia es la coherencia y el uso de todos los datos, no una mayor precisión.\n")
-    txt += "- Categoría en que se liquidan los proyectos de prueba (pronosticado / observado con Kaplan-Meier):\n"
-    for c, r in cat.iterrows():
-        txt += f"  - {c}: {r['pronosticado_%']:.0f} % / {r['observado_KM_%']:.0f} %\n"
-    txt += f"""- Lectura: {_texto_calibracion(ev)}
-
-6. QUÉ HACE TARDAR MÁS (hojas coeficientes e importancia, figuras 3 y 4)
-- Razón de tiempo (TR) del modelo final con todos los datos: TR = 1,50 significa que, con lo demás
-  igual, ese tipo de proyecto tarda 50 % más en liquidarse que la referencia; TR = 0,70, 30 % menos.
-"""
-    for _, r in sig.sort_values(col, ascending=False).head(8).iterrows():
-        txt += f"  - {r['variable'].split(' (')[0]}: {r['categoria']}: {col.replace('razon_de_tiempo', 'TR')} = {r[col]:.2f} ({r['ic95_inf']:.2f} a {r['ic95_sup']:.2f})\n"
-    txt += f"- Variables más importantes (permutación): {', '.join(v.split(' (')[0] for v in imp['variable'].head(4))}.\n"
-    if alertas is not None:
-        a = alertas.set_index("modelo")
-        lect = ("las alertas agregan información significativa" + (" pero pequeña" if alertas.attrs["dif"] < 0.02 else "")
-                + ", y se conocen durante la ejecución, no al inicio." if alertas.attrs["significativa"]
-                else "las alertas no agregan información significativa a lo que se sabe al iniciar.")
-        txt += f"""
-7. ALERTAS DE HERMES (hoja alertas; análisis de sensibilidad)
-- Proyectos que terminaron desde julio de 2022 ({a.iloc[0]['proyectos']}; {alertas.attrs['con_alertas']} % con alguna alerta durante la
-  ejecución). Validación cruzada de 5 partes, las mismas para todos los modelos.
-- Índice C: modelo al inicio {a.loc['Modelo al inicio', 'indice_C']:.3f}; más el número de alertas {a.loc['Modelo al inicio + alertas', 'indice_C']:.3f}
-  (diferencia {a.loc['Modelo al inicio + alertas', 'diferencia_vs_modelo_al_inicio']}); solo alertas {a.loc['Solo número de alertas', 'indice_C']:.3f}.
-- Lectura: {lect}
-"""
-    if sede_eval is not None and len(sede_eval):
-        se = sede_eval.set_index("modelo").loc[ev.elegido]
-        txt += f"""
-EN LA SEDE {d.sede} (hoja desempeno_sede)
-- Modelo entrenado con toda la universidad, evaluado en los {int(se['proyectos_de_prueba_en_la_sede'])} proyectos de prueba de la sede:
-  C = {se['indice_C']:.3f} ({se['C_IC95']}).{' Con tan pocos proyectos el resultado de la sede es incierto.' if float(se['C_IC95'].split(' a ')[0]) <= 0.5 else ''}
-"""
-    tot = resumen.set_index("sede").iloc[-1]
-    altas = int(tot.get("4. ALERTA ALTA", 0) + tot.get("5. ALERTA DE EXTEMPORANEIDAD", 0))
-    txt += f"""
-8. PROYECTOS VIGENTES (hoja pronostico_vigentes; lista completa en M5_pronostico_proyectos_vigentes.csv)
-- {len(lista)} proyectos establecidos sin liquidar (en ejecución o ya terminados). Para cada uno: su
-  semáforo hoy (las dos alertas de la matriz) y su pronóstico, condicionado a que aún no se ha
-  liquidado: probabilidad de cada categoría y la categoría esperada al liquidar.
-- Con categoría esperada Alerta alta o extemporaneidad: {altas} proyectos. Probabilidad media de
-  terminar en Alerta alta o más: {tot['prob_media_alta_o_extemporanea_%']:.0f} %.
-{_texto_situacion(lista, d.fecha_corte)}
-- Cómo leer la lista: el semáforo de hoy dice qué tan atrasado está; el pronóstico, a dónde va.
-  Un proyecto en ejecución (hoy "no vencido") con alta probabilidad de Alerta alta conviene
-  atenderlo antes de que el semáforo lo muestre.
-
-9. LÍMITES
-- Es un modelo de asociación, no causal. La FECHA FIN EJECUCION puede incluir prórrogas
-  registradas después del inicio. Debe reentrenarse con cada corte.
-"""
-    return txt

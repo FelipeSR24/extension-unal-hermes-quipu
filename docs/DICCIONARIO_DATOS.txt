@@ -165,6 +165,9 @@ Llave primaria: CÓDIGO HERMES (entero de 4–5 dígitos, 100 % único).
   Talento:      NÚMERO ESTUDIANTES / DOCENTES VINCULADOS (más del 75 % vacío).
 
 
+NOTA: desde la versión optimizada (dic-2026) el reporte RUP ya no se lee en el análisis;
+se documenta aquí porque el archivo sigue en data/raw.
+
 3. REPORTE HERMES DE CONTRATOS RUP (.xlsx)
 ----------------------------------------------------------------------
 Una hoja, 26.495 filas x 33 columnas, 4.829 contratos distintos.
@@ -496,7 +499,7 @@ Para cada variable: columnas de origen, cálculo, tipo y escala, unidad, categor
 
   servicio
       Origen: SUBMODALIDAD; MODALIDAD
-      Cálculo: Palabras clave de la submodalidad (GRUPOS_SERVICIO en m1_capacidades.py).
+      Cálculo: Palabras clave de la submodalidad (GRUPOS_SERVICIO en m4_portafolio.py).
       Tipo: Cualitativa nominal
       Unidad: -
       Valores: Consultorías y asesorías; Interventorías; Laboratorio y otros servicios;

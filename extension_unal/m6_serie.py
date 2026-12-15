@@ -2,7 +2,7 @@
 
 Serie: el valor de cada proyecto establecido se reparte en partes iguales por día entre FECHA INICIO
 y FECHA FIN EJECUCION; a cada mes le corresponde el valor diario por los días que el proyecto estuvo
-en ejecución en ese mes, y se suma sobre todos los proyectos activos (nacional o de la sede). La suma
+en ejecución en ese mes, y se suma sobre todos los proyectos activos. La suma
 de todos los meses devuelve el valor total de los proyectos. Luego se deflacta con el IPC del DANE
 (base diciembre 2018 = 100) para expresarla en pesos constantes del último mes de la serie: así la
 tendencia mide crecimiento real y no inflación (Hyndman y Athanasopoulos, 2021, sec. 3.1).
@@ -90,7 +90,6 @@ NUCLEOS = int(os.environ.get("M6_NUCLEOS", max(1, (os.cpu_count() or 2) - 1)))
 DESCRIPCIONES = {
     "serie": ("Serie analizada: valor ejecutado en cada periodo (millones de pesos corrientes), IPC del mes, valor en "
               "pesos constantes del último mes y variable de intervención."),
-    "sedes": "Valor ejecutado mensual por sede, en millones de pesos constantes (solo con alcance nacional).",
     "preparacion": "Periodo, transformación, fuerza de tendencia y estacionalidad, prueba de estacionalidad y modelo final.",
     "raiz_unitaria": "Pruebas de raíz unitaria (ADF y Phillips-Perron al 1 %) y de estacionariedad (KPSS) usadas para decidir las diferencias.",
     "identificacion": "Ruta de identificación Box-Jenkins: cada especificación probada, el criterio y el resultado.",
@@ -98,9 +97,11 @@ DESCRIPCIONES = {
     "coeficientes": "Coeficientes del modelo final con errores estándar robustos, p-valores e IC 95 % (escala transformada).",
     "diagnostico": "Validación de supuestos de los residuos: no autocorrelación, estacionariedad, normalidad y homocedasticidad.",
     "validacion": "Error del pronóstico del último año (no usado para estimar) frente a dos modelos de referencia.",
-    "perfil_anual": "Valor esperado en cada periodo de un año típico sin pandemia, según el modelo, y promedio observado.",
-    "sensibilidad": "Modelo final con y sin tendencia lineal determinística: AICc, error de validación y pronóstico de 12 periodos.",
     "pronostico": "Pronóstico de los próximos 12 periodos con intervalos de predicción de 80 % y 95 %.",
+    "candidatos_intervencion": "Efecto de la intervención de 2020 en cada candidato válido (millones por mes e IC 95 %).",
+    "origen_movil": "Validación con origen móvil: error por horizonte y prueba de Diebold-Mariano frente a las referencias.",
+    "atipicos": "Meses atípicos aditivos (|residuo| > 3 DE), el modelo reajustado con sus indicadores y su efecto en los supuestos.",
+    "resumen_efecto": "Efecto estimado de la intervención, nivel medio de la serie y sumas de los últimos 12 meses y del pronóstico.",
 }
 
 
@@ -171,9 +172,7 @@ def construir_serie(d: DatosIntegrados) -> tuple[pd.Series, int, str, dict]:
     tabla = valor_ejecutado_mensual(h).reindex(meses, fill_value=0.0)
     nominal = tabla.sum(axis=1) / UNIDAD
     real, ipc_m, unidad_valor = deflactar(nominal, d.ipc)
-    factor = (real / nominal.where(nominal > 0)).fillna(1.0)
-    por_sede = tabla.div(UNIDAD).mul(factor, axis=0) if d.sede is None or d.sede == "" else None
-    info = {"nominal": nominal, "ipc": ipc_m, "unidad_valor": unidad_valor, "por_sede": por_sede,
+    info = {"nominal": nominal, "ipc": ipc_m, "unidad_valor": unidad_valor,
             "proyectos": len(h), "excluidos": excluidos}
     if (real <= 0).mean() <= MAX_PERIODOS_EN_CERO:
         return real.rename("valor"), 12, "mensual", info
@@ -561,49 +560,6 @@ def paso_candidatos_intervencion(sr: "Serie", desc: "Descripcion", ident: "Ident
     return t.sort_values("AICc_entrenamiento").reset_index(drop=True)
 
 
-def entrada_transferencia(x: np.ndarray, delta: float) -> np.ndarray:
-    """Entrada filtrada por omega / (1 - delta B) (Box y Tiao, 1975): x*_t = x_t + delta x*_{t-1}.
-    delta = 0 es el escalón; delta cerca de 1, un efecto que se acumula y se disipa despacio."""
-    out = np.zeros(len(x))
-    for t in range(len(x)):
-        out[t] = x[t] + (delta * out[t - 1] if t else 0)
-    return out
-
-
-def paso_transferencia(sr: "Serie", desc: "Descripcion", ident: "Identificacion",
-                       deltas=np.round(np.arange(0, 0.95, 0.1), 1)) -> tuple[pd.DataFrame, dict]:
-    """Función de transferencia de primer orden para la intervención: omega / (1 - delta B) aplicado
-    al indicador abril-agosto de 2020. delta se elige por máxima verosimilitud de perfil. El efecto
-    total (suma en el tiempo, en log) es omega * suma(x*). Se compara con el escalón (delta = 0)."""
-    z, X, lam, eleg = desc.z.values, ident.X, desc.lam, ident.eleg
-    x = sr.x.values
-    filas, ajustes = [], {}
-    for dl in deltas:
-        XX = X.copy()
-        XX[:, 0] = entrada_transferencia(x, dl)
-        try:
-            res = _ajustar(z, XX, eleg["orden"], eleg["estacional"], robusto=True, maxiter=500)
-        except Exception:
-            continue
-        nombres = list(res.model.param_names)
-        i = nombres.index("x1")
-        w = float(res.params[i])
-        filas.append({"delta": dl, "log_verosimilitud": res.llf, "AICc": _aicc(res) + 2 * (dl > 0),
-                      "omega": w, "p_valor_omega": float(res.pvalues[i]),
-                      "efecto_inicial_%": (np.exp(w) - 1) * 100 if lam == 0 else np.nan,
-                      "meses_hasta_disipar_90%": (np.log(0.1) / np.log(dl)) if dl > 0 else 0.0})
-        ajustes[dl] = (res, XX[:, 0])
-    t = pd.DataFrame(filas)
-    mejor = float(t.loc[t["log_verosimilitud"].idxmax(), "delta"])
-    t["elegido_por_verosimilitud"] = np.where(t["delta"] == mejor, "Sí", "")
-    # razón de verosimilitudes del delta elegido frente al escalón (1 gl)
-    lr = 2 * (t["log_verosimilitud"].max() - t.loc[t["delta"] == 0, "log_verosimilitud"].iloc[0])
-    info = {"delta": mejor, "lr": lr, "p_lr": float(stats.chi2.sf(lr, 1)),
-            "escalon_aicc": float(t.loc[t["delta"] == 0, "AICc"].iloc[0]),
-            "mejor_aicc": float(t.loc[t["delta"] == mejor, "AICc"].iloc[0])}
-    return t, info
-
-
 def _hw_pronostico(z_ent, s, h, lam):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -697,34 +653,6 @@ def paso_atipicos(sr: "Serie", desc: "Descripcion", ident: "Identificacion", fin
     return pd.DataFrame(filas), diag, info
 
 
-def pronostico_bootstrap(sr: "Serie", desc: "Descripcion", ident: "Identificacion", final: "ModeloFinal",
-                         B: int = 1000, semilla: int = 2026) -> pd.DataFrame:
-    """Intervalos de pronóstico por bootstrap de residuos (Hyndman y Athanasopoulos, 2021, sec. 5.5):
-    se simulan B trayectorias futuras del modelo final con innovaciones remuestreadas de sus
-    residuos; los cuantiles 2,5 % y 97,5 % (y 10 % y 90 %) de las trayectorias, en la escala
-    original, dan intervalos que no suponen normalidad."""
-    y, s, lam, res = sr.y, sr.s, desc.lam, final.res
-    futuro = pd.period_range(y.index[-1] + 1, periods=s, freq=y.index.freq)
-    Xf, _ = matriz_exog(futuro, pd.Series(0.0, index=futuro), s, ident.deterministica)
-    if res.model.k_exog == Xf.shape[1] + 1:
-        Xf = np.column_stack([np.ones(len(Xf)), Xf])
-    r = np.asarray(res.resid[res.loglikelihood_burn:])
-    r = r - r.mean()
-    rng = np.random.default_rng(semilla)
-    tray = np.empty((B, s))
-    for b in range(B):
-        innov = rng.choice(r, size=s, replace=True)
-        sim = res.simulate(s, anchor="end", exog=Xf, measurement_shocks=np.zeros(s), state_shocks=innov[:, None])
-        tray[b] = invertir(np.asarray(sim).ravel(), lam)
-    q = np.quantile(tray, [0.025, 0.10, 0.5, 0.90, 0.975], axis=0)
-    return pd.DataFrame({"media_bootstrap": tray.mean(axis=0), "li_95_bootstrap": q[0], "li_80_bootstrap": q[1],
-                         "ls_80_bootstrap": q[3], "ls_95_bootstrap": q[4]}, index=futuro).clip(lower=0)
-
-
-# ----------------------------------------------------------------------------
-# Figuras
-# ----------------------------------------------------------------------------
-
 def _fechas(indice):
     return indice.to_timestamp()
 
@@ -751,22 +679,6 @@ def fig_serie(y: pd.Series, x: pd.Series, unidad_valor: str = ""):
     return fig
 
 
-def fig_stl(desc: "Descripcion", y: pd.Series):
-    """Descomposición STL de la serie transformada: tendencia, estacionalidad y residuo."""
-    _estilo()
-    t = _fechas(y.index)
-    stl = desc.stl
-    fig, axs = plt.subplots(4, 1, figsize=(9, 6.5), sharex=True)
-    for a, v, n in zip(axs, [stl.observed, stl.trend, stl.seasonal, stl.resid],
-                       ["Serie transformada", "Tendencia", "Estacionalidad", "Residuo"]):
-        a.plot(t, v, color="#1f4e79", lw=1)
-        a.set_ylabel(n, fontsize=8)
-        a.grid(alpha=0.3)
-    axs[0].set_title(f"Descomposición STL (transformación lambda = {desc.lam:g})")
-    fig.tight_layout()
-    return fig
-
-
 def fig_fac(ident: "Identificacion", s: int):
     """FAC y FACP de la serie con las diferencias elegidas en la identificación."""
     _estilo()
@@ -775,119 +687,6 @@ def fig_fac(ident: "Identificacion", s: int):
     rez = min(4 * s, len(z) // 2 - 1)          # hasta el rezago 48 en series mensuales, como el curso
     plot_acf(z, lags=rez, ax=axs[0], title=f"FAC - {ident.nombre_dif}")
     plot_pacf(z, lags=rez, ax=axs[1], method="ywm", title=f"FACP - {ident.nombre_dif}")
-    fig.tight_layout()
-    return fig
-
-
-def fig_residuos(final: "ModeloFinal", s: int):
-    """Residuos del modelo final: serie, FAC y gráfico QQ normal."""
-    _estilo()
-    r = final.res.resid[final.res.loglikelihood_burn:]
-    fig, axs = plt.subplots(1, 3, figsize=(10, 3.1))
-    axs[0].plot(r, color="#1f4e79", lw=0.9); axs[0].axhline(0, color="k", lw=0.6)
-    axs[0].set_title("Residuos")
-    plot_acf(r, lags=min(4 * s, len(r) // 2 - 1), ax=axs[1], title="FAC de residuos")
-    stats.probplot(r, dist="norm", plot=axs[2]); axs[2].set_title("QQ normal")
-    axs[2].set_xlabel("Cuantiles teóricos"); axs[2].set_ylabel("Residuos ordenados")
-    fig.tight_layout()
-    return fig
-
-
-def fig_media_varianza(y: pd.Series, lam: float, grupos: int = 12):
-    """Proporcionalidad media-varianza, como en el código del curso: media y desviación estándar
-    acumuladas en ventanas crecientes (1/12, 2/12, ... de la serie). Si la desviación crece con la
-    media en la serie original y deja de hacerlo en la transformada, la transformación estabiliza
-    la varianza."""
-    _estilo()
-    v = y.values
-    cortes = np.linspace(len(v) / grupos, len(v), grupos).round().astype(int)
-    fig, axs = plt.subplots(1, 2, figsize=(9, 3.2))
-    for ax, serie, tit in [(axs[0], v, "Serie original"), (axs[1], transformar(v, lam), "Serie transformada")]:
-        mu = [serie[:k].mean() for k in cortes]
-        de = [serie[:k].std(ddof=1) for k in cortes]
-        ax.plot(mu, de, "o-", color="#1f4e79", ms=4, lw=1)
-        ax.set_xlabel("Media acumulada"); ax.set_ylabel("Desviación estándar acumulada")
-        ax.set_title(tit); ax.grid(alpha=0.3)
-    fig.suptitle("Proporcionalidad entre media y dispersión (ventanas crecientes)", fontsize=9)
-    fig.tight_layout()
-    return fig
-
-
-def fig_subseries(z: pd.Series, s: int):
-    """Subseries por periodo del año (como monthplot): los valores de cada mes a lo largo de los
-    años y su media. Medias distintas y estables entre meses indican estacionalidad determinística."""
-    _estilo()
-    etiquetas = MESES if s == 12 else ["T1", "T2", "T3", "T4"]
-    per = z.index.month if s == 12 else z.index.quarter
-    fig, ax = plt.subplots(figsize=(9, 3.4))
-    for k in range(1, s + 1):
-        v = z[per == k].values
-        xs = k - 0.35 + 0.7 * np.arange(len(v)) / max(len(v) - 1, 1)
-        ax.plot(xs, v, color="#1f4e79", lw=0.9)
-        ax.hlines(v.mean(), k - 0.4, k + 0.4, color="#c00000", lw=1.6)
-    ax.set_xticks(range(1, s + 1), etiquetas)
-    ax.set_ylabel("Serie transformada")
-    ax.set_title("Subseries por periodo del año (línea roja: media del periodo)")
-    ax.grid(alpha=0.3)
-    fig.tight_layout()
-    return fig
-
-
-def fig_supuestos(sr: "Serie", desc: "Descripcion", final: "ModeloFinal"):
-    """Validación gráfica de supuestos: histograma con curva normal, residuo contra residuo
-    rezagado, carta CUSUMSQ con límites Monte Carlo y serie observada contra ajustada."""
-    _estilo()
-    res = final.res
-    r = res.resid[res.loglikelihood_burn:]
-    fig, axs = plt.subplots(2, 2, figsize=(10, 6.4))
-    ax = axs[0, 0]
-    ax.hist(r, bins=15, density=True, color="#9dc3e6", edgecolor="white")
-    g = np.linspace(r.min(), r.max(), 200)
-    ax.plot(g, stats.norm.pdf(g, r.mean(), r.std(ddof=1)), color="#c00000", lw=1.3)
-    ax.set_title("Normalidad: histograma y curva normal"); ax.set_xlabel("Residuo")
-    ax = axs[0, 1]
-    ax.scatter(r[:-1], r[1:], s=10, color="#1f4e79")
-    ax.set_title(f"No autocorrelación: residuo t frente a t-1 (r = {np.corrcoef(r[:-1], r[1:])[0, 1]:.2f})")
-    ax.set_xlabel("Residuo t-1"); ax.set_ylabel("Residuo t"); ax.grid(alpha=0.3)
-    ax = axs[1, 0]
-    c = final.cusum
-    t = np.arange(1, len(c["valores"]) + 1)
-    ax.plot(t, c["valores"], color="#1f4e79", lw=1.2, label="CUSUMSQ")
-    ax.plot(t, c["esperado"], color="k", lw=0.8, ls=":", label="Esperado")
-    ax.plot(t, np.clip(c["esperado"] + c["critico"], 0, 1), color="#c00000", lw=0.9, ls="--", label="Límites 5 %")
-    ax.plot(t, np.clip(c["esperado"] - c["critico"], 0, 1), color="#c00000", lw=0.9, ls="--")
-    ax.set_ylim(0, 1); ax.set_title("Homocedasticidad: carta CUSUMSQ"); ax.set_xlabel("Residuo recursivo")
-    ax.legend(frameon=False, fontsize=7); ax.grid(alpha=0.3)
-    ax = axs[1, 1]
-    b = res.loglikelihood_burn
-    tt = _fechas(sr.y.index)[b:]
-    ax.plot(tt, sr.y.values[b:], color="#1f4e79", lw=1.1, label="Observado")
-    ax.plot(tt, invertir(res.fittedvalues[b:], desc.lam), color="#ed7d31", lw=1.1, ls="--", label="Ajustado")
-    ax.set_title("Observado y ajustado (un paso adelante)"); ax.set_ylabel("Millones de pesos")
-    ax.legend(frameon=False, fontsize=7); ax.grid(alpha=0.3)
-    fig.tight_layout()
-    return fig
-
-
-def fig_sedes(por_sede: pd.DataFrame, unidad_valor: str):
-    """Valor ejecutado mensual de cada sede (un panel por sede, escala propia). Solo se grafica:
-    el modelo Box-Jenkins se ajusta a la serie nacional o a la de la sede elegida con --sede."""
-    _estilo()
-    orden = por_sede.sum().sort_values(ascending=False).index
-    n = len(orden)
-    cols = 3
-    filas = int(np.ceil(n / cols))
-    fig, axs = plt.subplots(filas, cols, figsize=(10, 2.1 * filas), sharex=True)
-    axs = np.atleast_1d(axs).ravel()
-    t = _fechas(por_sede.index)
-    for ax, sede in zip(axs, orden):
-        ax.plot(t, por_sede[sede].values, color="#1f4e79", lw=0.9)
-        ax.set_title(f"{sede} ({_miles(por_sede[sede].mean())} millones/mes en promedio)", fontsize=8)
-        ax.grid(alpha=0.3)
-        ax.tick_params(labelsize=7)
-    for ax in axs[n:]:
-        ax.axis("off")
-    fig.suptitle(f"Valor ejecutado mensual por sede (millones de {unidad_valor})", fontsize=9)
     fig.tight_layout()
     return fig
 
@@ -916,7 +715,7 @@ def _guardar(fig, ruta: Path) -> Path:
 
 
 # ----------------------------------------------------------------------------
-# Ejecución por pasos (los mismos que usa el cuaderno notebooks/M6_series.py)
+# Ejecución por pasos (los mismos que usa el cuaderno notebooks/M6_serie.py)
 # ----------------------------------------------------------------------------
 
 @dataclass
@@ -925,7 +724,7 @@ class Serie:
     x: pd.Series       # intervención (1 en el aislamiento de 2020)
     s: int             # periodos por año (12 o 4)
     frecuencia: str
-    info: dict = field(default_factory=dict)   # nominal, IPC, unidad, valor por sede, conteos
+    info: dict = field(default_factory=dict)   # nominal, IPC, unidad, conteos
 
 
 @dataclass
@@ -1252,51 +1051,6 @@ def paso_pronostico(sr: Serie, desc: Descripcion, ident: Identificacion, final: 
                          "ls_95": invertir(i95[:, 1], lam)}, index=futuro).clip(lower=0)
 
 
-def sensibilidad_tendencia(sr: Serie, desc: Descripcion, ident: Identificacion) -> pd.DataFrame | None:
-    """Análisis de sensibilidad: el modelo final sin diferencias revierte a un nivel medio
-    constante. Se vuelve a estimar con una tendencia lineal determinística para ver cuánto cambian
-    el ajuste, el error de validación y el pronóstico (solo si d = D = 0)."""
-    if ident.d or ident.D:
-        return None
-    y, z, X, ent, s, lam, eleg = sr.y, desc.z.values, ident.X, ident.ent, sr.s, desc.lam, ident.eleg
-    n = len(z)
-    futuro = pd.period_range(y.index[-1] + 1, periods=s, freq=y.index.freq)
-    Xf, _ = matriz_exog(futuro, pd.Series(0.0, index=futuro), s, ident.deterministica)
-    filas = []
-    for nombre, tend in [("Modelo final", False), ("Modelo final + tendencia lineal", True)]:
-        XX = np.column_stack([X, np.arange(n) / s]) if tend else X
-        XXf = np.column_stack([Xf, np.arange(n, n + s) / s]) if tend else Xf
-        res = _ajustar(z, XX, eleg["orden"], eleg["estacional"], robusto=True, maxiter=500)
-        r_ent = _ajustar(z[ent], XX[ent], eleg["orden"], eleg["estacional"], maxiter=500)
-        fv = _pronostico(r_ent, s, XX[~ent])
-        fc = _pronostico(res, s, XXf)
-        fila = {"modelo": nombre, "AICc": _aicc(res),
-                "MAPE_validacion_%": errores(y[~ent].values, media_original(fv.predicted_mean, fv.var_pred_mean, lam))["MAPE_%"],
-                "pronostico_12_millones": float(media_original(fc.predicted_mean, fc.var_pred_mean, lam).sum())}
-        if tend:
-            b, pv = float(res.params[XX.shape[1]]), float(res.pvalues[XX.shape[1]])   # índice 0 = constante
-            fila |= {"tendencia_anual_%": (np.exp(b) - 1) * 100 if lam == 0 else np.nan, "p_valor_tendencia": pv}
-        filas.append(fila)
-    return pd.DataFrame(filas)
-
-
-def paso_perfil_anual(sr: Serie, desc: Descripcion, ident: Identificacion, final: ModeloFinal):
-    """Valor esperado en cada periodo de un año típico sin pandemia (solo con estacionalidad
-    determinística y sin diferencia regular)."""
-    if not (ident.deterministica and ident.d == 0):
-        return None
-    y, x, s, lam, coef = sr.y, sr.x, sr.s, desc.lam, final.coef
-    # Regresión con errores ARMA: la constante es la media del proceso en el periodo de referencia
-    mu = coef.loc[coef["parametro"] == "constante", "estimacion"].iloc[0]
-    ef = [0.0] + coef[coef["parametro"].str.contains("frente a")]["estimacion"].tolist()
-    etiquetas = MESES if s == 12 else ["T1", "T2", "T3", "T4"]
-    obs = y[x == 0]
-    return pd.DataFrame({"periodo_del_anio": etiquetas,
-                         "valor_esperado_millones": invertir(mu + np.array(ef), lam).round(1),
-                         "promedio_observado": obs.groupby(obs.index.month if s == 12
-                                                           else obs.index.quarter).mean().round(1).values})
-
-
 def tabla_preparacion(sr: Serie, desc: Descripcion, ident: Identificacion) -> pd.DataFrame:
     y = sr.y
     return pd.DataFrame([
@@ -1323,21 +1077,11 @@ def ejecutar(d: DatosIntegrados, carpeta: Path, sr: Serie | None = None, desc: D
     val = val or paso_validacion(sr, desc, ident)
     final = final or paso_modelo_final(sr, desc, ident)
     pron = paso_pronostico(sr, desc, ident, final)
-    perfil = paso_perfil_anual(sr, desc, ident, final)
-    sens = sensibilidad_tendencia(sr, desc, ident)
 
     carpeta.mkdir(parents=True, exist_ok=True)
     figuras = [_guardar(fig_serie(sr.y, sr.x, sr.info.get("unidad_valor", "")), carpeta / "1_serie.png"),
-               _guardar(fig_stl(desc, sr.y), carpeta / "2_descomposicion.png"),
-               _guardar(fig_fac(ident, sr.s), carpeta / "3_fac_facp.png"),
-               _guardar(fig_residuos(final, sr.s), carpeta / "4_diagnostico_residuos.png"),
-               _guardar(fig_pronostico(sr.y, val, pron), carpeta / "5_pronostico.png")]
-    por_sede = sr.info.get("por_sede")
-    if por_sede is not None and sr.frecuencia == "mensual":
-        figuras.append(_guardar(fig_sedes(por_sede, sr.info["unidad_valor"]), carpeta / "6_valor_por_sede.png"))
-    figuras += [_guardar(fig_media_varianza(sr.y, desc.lam), carpeta / "7_media_varianza.png"),
-                _guardar(fig_subseries(desc.z, sr.s), carpeta / "8_subseries_por_periodo.png"),
-                _guardar(fig_supuestos(sr, desc, final), carpeta / "9_validacion_supuestos.png")]
+               _guardar(fig_fac(ident, sr.s), carpeta / "2_fac_facp.png"),
+               _guardar(fig_pronostico(sr.y, val, pron), carpeta / "3_pronostico.png")]
 
     serie = pd.DataFrame({"periodo": sr.y.index.astype(str)})
     if sr.frecuencia == "mensual":
@@ -1348,16 +1092,10 @@ def ejecutar(d: DatosIntegrados, carpeta: Path, sr: Serie | None = None, desc: D
     pron_tabla = pron.round(1).reset_index(names="periodo")
     pron_tabla["periodo"] = pron_tabla["periodo"].astype(str)
     tablas = {"serie": serie}
-    if por_sede is not None:
-        tablas["sedes"] = por_sede.round(1).reset_index(names="periodo").assign(periodo=lambda t: t["periodo"].astype(str))
     cols_cand = ["modelo", "AICc", "ljung_box_p", "max_p_arma", "min_raiz", "n_parametros", "convergio"]
     tablas |= {"preparacion": tabla_preparacion(sr, desc, ident), "raiz_unitaria": ident.raiz,
                "identificacion": ident.ruta, "candidatos": ident.cand[cols_cand].head(20),
                "coeficientes": final.coef, "diagnostico": final.diagnostico, "validacion": val.comparacion}
-    if perfil is not None:
-        tablas["perfil_anual"] = perfil
-    if sens is not None:
-        tablas["sensibilidad"] = sens
     tablas["pronostico"] = pron_tabla
     ult = sr.y.iloc[-sr.s:]
     tablas["resumen_efecto"] = pd.DataFrame([{
@@ -1366,22 +1104,17 @@ def ejecutar(d: DatosIntegrados, carpeta: Path, sr: Serie | None = None, desc: D
         "media_ultimos_12": float(ult.mean()), "suma_ultimos_12": float(ult.sum()),
         "suma_pronostico_12": float(pron["pronostico"].sum()),
         "media_sin_pandemia": float(sr.y[sr.x == 0].mean()), "lambda": desc.lam}])
-    # Revisión: intervención en todos los candidatos, función de transferencia, origen móvil,
-    # atípicos aditivos e intervalos por bootstrap
+    # Revisión: intervención en todos los candidatos, origen móvil y atípicos aditivos
     tablas["candidatos_intervencion"] = paso_candidatos_intervencion(sr, desc, ident)
-    tf, tf_info = paso_transferencia(sr, desc, ident)
-    tablas["transferencia"] = (tf, pd.DataFrame([tf_info]))
     porh, dm = paso_origen_movil(sr, desc, ident)
     dm["primer_origen"], dm["ultimo_origen"] = porh.attrs["origenes"]
     tablas["origen_movil"] = (porh, dm)
     ao, ao_diag, ao_info = paso_atipicos(sr, desc, ident, final)
     if len(ao):
         tablas["atipicos"] = (ao, ao_diag, pd.DataFrame([ao_info]))
-    boot = pronostico_bootstrap(sr, desc, ident, final)
-    tablas["pronostico_bootstrap"] = boot.round(1).reset_index(names="periodo").assign(periodo=lambda t: t["periodo"].astype(str))
     lectura = _lectura(d, sr.y, sr.s, desc.lam, desc.f_tend, desc.f_est, desc.kw_p, ident.deterministica,
                        ident.ruta, ident.eleg, ident.cand, val.comparacion, final.coef, final.diagnostico,
-                       pron, final.efecto, perfil, sr.info, ident.raiz, sens)
+                       pron, final.efecto, sr.info, ident.raiz)
     return Resultado(tablas, figuras, lectura)
 
 
@@ -1398,16 +1131,9 @@ def _resumen_supuestos(diagnostico: pd.DataFrame) -> str:
 
 
 def _lectura(d, y, s, lam, f_tend, f_est, kw_p, deterministica, ruta, eleg, cand, comparacion,
-             coef, diagnostico, pron, ef_proy, perfil=None, info=None, raiz=None, sens=None) -> str:
+             coef, diagnostico, pron, ef_proy, info=None, raiz=None) -> str:
     info = info or {}
     sens_txt = ""
-    if sens is not None and len(sens) == 2:
-        t = sens.iloc[1]
-        sens_txt = (f"\n- Sensibilidad (hoja sensibilidad): el modelo no tiene tendencia y revierte a su nivel medio. Con una\n"
-                    f"  tendencia lineal ({t['tendencia_anual_%']:+.1f} % al año, p = {t['p_valor_tendencia']:.3f}"
-                    f"{', no significativa al 5 %' if t['p_valor_tendencia'] >= 0.05 else ''}) el pronóstico sería\n"
-                    f"  {_miles(t['pronostico_12_millones'])} millones (MAPE de validación {t['MAPE_validacion_%']:.1f} %). "
-                    "La diferencia entre ambos es la incertidumbre de si el\n  crecimiento reciente continúa.")
     cumple = diagnostico.groupby("supuesto", sort=False)["cumple_supuesto"].apply(lambda v: (v == "Sí").all())
     arma = coef[coef["parametro"].str.startswith(("ar.", "ma."))]
     raiz_txt = ""
@@ -1423,21 +1149,14 @@ def _lectura(d, y, s, lam, f_tend, f_est, kw_p, deterministica, ruta, eleg, cand
     ef = coef[coef["parametro"] == "pandemia (intervención)"].iloc[0]
     mejor = comparacion.sort_values("MAPE_%").iloc[0]["modelo"]
     modelo = comparacion.iloc[0]
-    sede = d.sede or "toda la universidad"
     trans = {0.0: "Para estabilizar la varianza se usó el logaritmo",
              0.5: "Para estabilizar la varianza se usó la raíz cuadrada",
              1.0: "No hizo falta transformar la serie para estabilizar la varianza"}[lam]
     pasos = "\n".join(f"  Paso {r.paso}. {r.especificacion}. {r.criterio}.\n"
                        f"          Modelo: {r.modelo_elegido}. {r.resultado}." for r in ruta.itertuples())
     efectos_mes = ""
-    if perfil is not None:
-        bajo = perfil.sort_values("valor_esperado_millones").iloc[0]
-        alto = perfil.sort_values("valor_esperado_millones").iloc[-1]
-        efectos_mes = (f"\n- Año típico (hoja perfil_anual): el {unidad} más bajo es {bajo['periodo_del_anio']} "
-                       f"(~{_miles(bajo['valor_esperado_millones'])} millones) y el más alto {alto['periodo_del_anio']} "
-                       f"(~{_miles(alto['valor_esperado_millones'])} millones).")
     return f"""M6 SERIES DE TIEMPO - LECTURA DE RESULTADOS
-Alcance: {sede}. Corte de datos: {d.fecha_corte.date()}.
+Corte de datos: {d.fecha_corte.date()}.
 
 1. QUÉ SE MIDE
 Valor ejecutado de los proyectos de extensión en cada {unidad}, en millones de {uv}.

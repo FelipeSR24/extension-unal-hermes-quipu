@@ -11,7 +11,6 @@ salidas = "outputs"     # aquí se escriben los resultados
 quipu = "*QUIPU_*.TXT"
 # Hermes proyectos: uno o varios Excel (p. ej. Bogotá y Sedes por separado); se concatenan.
 hermes_proyectos = "*Hermes*Proyectos*.xlsx"
-hermes_rup = "*RUP*.xlsx"
 alertas = "*alertas*.xlsx"
 # Opcional: CSV con columnas nit,nombre para entidades que no tienen nombre en ningún registro.
 # M0 lista esos NIT con una sugerencia (hoja entidades_sin_nombre) para llenarlo.

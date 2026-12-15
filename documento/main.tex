@@ -53,7 +53,7 @@
 \begin{document}
 
 % =============================================================================
-% 1. TÍTULO
+% TÍTULO
 % =============================================================================
 \begin{titlepage}
 \centering
@@ -78,130 +78,120 @@ Especialista en Estadística\par}
 \end{titlepage}
 
 % =============================================================================
-% 2. RESUMEN (250 palabras como máximo)
+% RESUMEN (200 a 250 palabras)
 % =============================================================================
 \section*{Resumen}
 \addcontentsline{toc}{section}{Resumen}
-Los proyectos de extensión de la Universidad Nacional de Colombia deben liquidarse dentro de un plazo registrado después de terminar su ejecución. Este trabajo caracteriza la actividad de extensión y anticipa el tiempo de liquidación integrando los sistemas Hermes y Quipu. Se estudió una cohorte retrospectiva de \cifra{m3_n} proyectos terminados desde 2018, \cifra{m3_censurados} de ellos sin liquidar al corte. Con análisis de supervivencia, la mediana de Kaplan-Meier hasta la liquidación fue de \cifra{m3_mediana} días (IC 95~\%: \cifra{m3_mediana_ic}), frente a \cifra{m3_mediana_liq} días si se ignoran los censurados, y solo el \cifra{cumplimiento} (IC 95~\%: \cifra{cumplimiento_ic}) de los proyectos con plazo vencido se liquidó a tiempo. En un modelo de tiempo de falla acelerado, los proyectos del cuartil de mayor valor tardaron \cifra{rt_q4} veces lo que los de menor valor (IC 95~\% robusto: \cifra{rt_q4_icr}). Ajustando por tipo de proyecto y sobredispersión, pocos actores se apartan de lo esperado. Un modelo de pronóstico validado en el tiempo tuvo una capacidad limitada de ordenar los proyectos (índice C de \cifra{m5_C}). La serie mensual del valor contratado en ejecución, modelada con Box-Jenkins, sugiere una caída de \cifra{m6_caida}~\% durante el aislamiento de 2020, significativa solo en uno de \cifra{m6_n_cand} modelos válidos. La principal limitación es que el evento depende del registro en Hermes. Se concluye que el incumplimiento del plazo es generalizado y que el valor del proyecto es su factor asociado más consistente.
+Los proyectos de extensión de la Universidad Nacional de Colombia deben liquidarse dentro de un plazo registrado después de terminar su ejecución. Este trabajo caracteriza la actividad de extensión y el cierre de sus proyectos integrando los sistemas Hermes y Quipu. Se estudió una cohorte retrospectiva de \cifra{m1_n} proyectos terminados desde 2018, \cifra{m1_censurados} de ellos sin liquidar al corte. Con análisis de supervivencia, la mediana de Kaplan-Meier hasta la liquidación fue de \cifra{m1_mediana} días (IC 95~\%: \cifra{m1_mediana_ic}), frente a \cifra{m1_mediana_liq} días si se ignoran los censurados, y solo el \cifra{cumplimiento} (IC 95~\%: \cifra{cumplimiento_ic}) de los proyectos con plazo vencido se liquidó a tiempo. En un modelo de tiempo de falla acelerado, los proyectos del cuartil de mayor valor tardaron \cifra{rt_q4} veces lo que los de menor valor (IC 95~\% robusto: \cifra{rt_q4_icr}). Ajustando por tipo de proyecto y sobredispersión, pocos actores se apartan de lo esperado: el incumplimiento es generalizado. Un modelo de pronóstico validado en el tiempo tuvo una capacidad limitada de ordenar los proyectos (índice C de \cifra{m3a_C}). El valor está concentrado: el 10~\% de las entidades de mayor valor tiene el \cifra{puente_ent_total} del total y el \cifra{puente_ent_pend} del valor pendiente de liquidar. La serie mensual del valor contratado en ejecución, modelada con Box-Jenkins, sugiere una caída de \cifra{m6_caida}~\% durante el aislamiento de 2020, significativa solo en uno de \cifra{m6_n_cand} modelos válidos.
 
-\textbf{Palabras clave:} análisis de supervivencia, censura, estandarización indirecta, gráfico de embudo, validación temporal, Box-Jenkins, análisis de intervención.
+\textbf{Palabras clave:} análisis de supervivencia, censura, estandarización indirecta, gráfico de embudo, validación temporal, concentración, Box-Jenkins.
 
 \clearpage
+\setcounter{tocdepth}{2}
 \tableofcontents
-\listoftables
-\listoffigures
 \clearpage
 
 % =============================================================================
-% 3. INTRODUCCIÓN
+% 1. INTRODUCCIÓN
 % =============================================================================
 \section{Introducción}
-La extensión es, junto con la docencia y la investigación, una de las funciones misionales de la Universidad Nacional de Colombia \parencite{acuerdo011}. Se desarrolla mediante proyectos de educación continua, servicios académicos (consultorías, asesorías, interventorías, servicios de laboratorio) y otras modalidades, muchos de ellos contratados por entidades públicas y privadas. El Acuerdo 011 de 2023 ordena el ciclo de cada proyecto en cinco etapas: gestación, formulación, aprobación, ejecución y, por último, cierre y liquidación, en la que se hace el balance técnico y financiero, se cierra el proyecto administrativa y contablemente y se liquida el acuerdo de voluntades cuando lo hay (art.~17, lit.~e). Mientras un proyecto no se liquida, sus saldos no se cierran, sus recursos no se transfieren y la Universidad queda expuesta a riesgos contractuales.
+La extensión es, junto con la docencia y la investigación, una de las funciones misionales de la Universidad Nacional de Colombia \parencite{acuerdo011}. Se desarrolla mediante proyectos de educación continua, servicios académicos (consultorías, asesorías, interventorías, servicios de laboratorio) y otras modalidades, muchos de ellos contratados por entidades públicas y privadas. El Acuerdo 011 de 2023 ordena el ciclo de cada proyecto en cinco etapas: gestación, formulación, aprobación, ejecución y, por último, cierre y liquidación, en la que se hace el balance técnico y financiero, se cierra el proyecto administrativa y contablemente y se liquida el acuerdo de voluntades cuando lo hay (art.~17, lit.~e). Mientras un proyecto no se liquida, sus saldos no se cierran, sus recursos no se transfieren, la Universidad queda expuesta a riesgos contractuales y sus profesores no pueden dirigir proyectos nuevos \parencite{circular005}.
 
-El problema de la demora en el cierre de contratos no es exclusivo de la Universidad. La Oficina de Rendición de Cuentas del Gobierno de los Estados Unidos documentó atrasos acumulados en el cierre de contratos federales y recomendó recolectar información sobre las causas por las que los contratos permanecen abiertos \parencite{gao2017}. En la literatura empírica sobre tiempos administrativos, \textcite{carpenter2002} estudió con modelos de duración los tiempos de aprobación de medicamentos de la agencia reguladora estadounidense, y \textcite{he2023} usaron modelos logit y análisis de duración para explicar las demoras en las decisiones de contratación pública del Reino Unido, que atribuyen sobre todo a factores organizacionales y a la complejidad del contrato. Sobre la ejecución de los contratos, \textcite{decarolis2015} analizaron las obras públicas adjudicadas en Italia entre 2000 y 2007 y encontraron que las ampliaciones de plazo son sistemáticas (más del 5~\% en el 83~\% de los contratos), que apenas se correlacionan con los sobrecostos y que dependen de cómo se diseñó el proyecto; es decir, el tiempo es una dimensión propia del desempeño contractual, no un reflejo del costo. Estos antecedentes muestran que el análisis de supervivencia es la herramienta natural para estudiar tiempos administrativos con procesos aún abiertos. No se encontraron estudios publicados sobre el tiempo de liquidación de proyectos de extensión universitaria; el antecedente institucional más cercano es la depuración de Hermes que adelantó la Dirección Nacional de Extensión en 2022, al encontrar proyectos detenidos en el sistema aunque ya estaban liquidados en Quipu \parencite{dneipi2022}. \pend{BUSCAR ANTECEDENTES: estudios empíricos sobre liquidación de contratos estatales en Colombia}.
+El problema no es exclusivo de la Universidad. La Oficina de Rendición de Cuentas del Gobierno de los Estados Unidos documentó atrasos acumulados en el cierre de contratos federales y recomendó recolectar información sobre sus causas \parencite{gao2017}. En la literatura empírica sobre tiempos administrativos, \textcite{carpenter2002} estudió con modelos de duración los tiempos de aprobación de medicamentos de la agencia reguladora estadounidense, y \textcite{he2023} usaron modelos logit y análisis de duración para explicar las demoras en las decisiones de contratación pública del Reino Unido, que atribuyen sobre todo a factores organizacionales y a la complejidad del contrato. Sobre la ejecución de los contratos, \textcite{decarolis2015} analizaron las obras públicas adjudicadas en Italia entre 2000 y 2007 y encontraron que las ampliaciones de plazo son sistemáticas, que apenas se correlacionan con los sobrecostos y que dependen del diseño del proyecto: el tiempo es una dimensión propia del desempeño contractual. Estos antecedentes muestran que el análisis de supervivencia es la herramienta natural para estudiar tiempos administrativos con procesos aún abiertos. No se encontraron estudios publicados sobre el tiempo de liquidación de proyectos de extensión universitaria; el antecedente institucional más cercano es la depuración de Hermes que adelantó la Dirección Nacional de Extensión en 2022, al encontrar proyectos detenidos en el sistema aunque ya estaban liquidados en Quipu \parencite{dneipi2022}. \pend{BUSCAR ANTECEDENTES: estudios empíricos sobre liquidación de contratos estatales en Colombia}.
 
-La información de los proyectos está repartida en dos sistemas que no se comunican: Hermes, donde se registra el ciclo de vida del proyecto, y Quipu, el sistema financiero. A ellos se suman el Registro Único de Proponentes (RUP), que certifica la experiencia contractual, y las alertas que genera Hermes. Para hacer seguimiento al atraso, el autor elaboró a comienzos de 2026 la \emph{Matriz de Seguimiento a Proyectos de Extensión}, un instrumento propio que clasifica el atraso de cada proyecto en categorías de alerta (sección~\ref{sec:matriz}).
+La información de los proyectos está repartida en dos sistemas que no se comunican: Hermes, donde se registra el ciclo de vida del proyecto, y Quipu, el sistema financiero. Para hacer seguimiento al atraso, el autor elaboró a comienzos de 2026 la \emph{Matriz de Seguimiento a Proyectos de Extensión}, un instrumento propio que clasifica el atraso de cada proyecto en categorías de alerta (sección~\ref{sec:matriz}).
 
-Este trabajo responde seis preguntas, una por objetivo específico: qué tan confiable es la integración de los dos sistemas; qué se contrata, con quién y cómo se relacionan directores y entidades; cuánto tardan los proyectos en liquidarse y qué factores se asocian con la demora; qué actores liquidan mejor o peor de lo esperado dado su tipo de proyectos; si es posible anticipar, al iniciar un proyecto, en qué categoría de la Matriz terminará liquidándose; y cómo ha evolucionado el valor contratado en ejecución, incluido el efecto del aislamiento de 2020. El hilo conductor es el siguiente: primero se construye y valida la base (M0); luego se describe el contexto (M1 y M2); después se mide el problema central, el tiempo de liquidación (M3); se compara a los actores de forma justa (M4); se convierte el modelo en una herramienta de alerta (M5); y, por último, se mira el agregado en el tiempo (M6).
+El trabajo se organiza en dos partes unidas por un hilo: la extensión genera mucho valor, pero sus proyectos tardan en cerrarse y su actividad depende de pocos clientes y pocos directores. Después de construir y validar la base integrada (M0), la Parte I estudia el cierre: cuánto tarda la liquidación y qué factores se asocian con la demora (M1), qué sedes y facultades se apartan de lo esperado (M2) y si el desenlace puede anticiparse desde el inicio (M3). La Parte II estudia la actividad: qué se contrata, a qué valor y cuánto se concentra (M4), cuánto depende la relación con las entidades de un grupo pequeño de directores (M5) y cómo ha evolucionado el valor mensual contratado en ejecución, incluido el efecto del aislamiento de 2020 (M6). Un cálculo puente une las dos partes: comprueba si el valor pendiente de liquidar se concentra en los mismos actores de los que depende la actividad.
 
 % =============================================================================
-% 4. JUSTIFICACIÓN
+% 2. JUSTIFICACIÓN
 % =============================================================================
 \section{Justificación}
-\subsection{Marco normativo del cierre}
-\paragraph{Reglamento de extensión.} El Acuerdo 036 de 2009 dispone que los proyectos de extensión se liquidan previa presentación del acta de cumplimiento a satisfacción expedida por el contratante (art.~22, lit.~m) \parencite{acuerdo036}. El Acuerdo 011 de 2023 lo derogó, pero su régimen de transición, modificado por el Acuerdo 10 de 2024, mantiene bajo el Acuerdo 036 los proyectos en ejecución a su entrada en vigencia y los que se aprueben antes de que se expidan sus reglamentaciones (art.~44) \parencite{acuerdo011}. En la práctica, casi todos los proyectos de este estudio se rigen por el Acuerdo 036.
+\subsection{El plazo de liquidación}
+El plazo operativo con el que la Universidad hace seguimiento es el del campo \texttt{FECHA LIQUIDACION QUIPU} de Hermes y proviene de la Circular 015 de 2015 de la Gerencia Nacional Financiera y Administrativa, que fijó la duración de cada proyecto en Quipu: para los convenios y contratos, el plazo pactado más seis meses (cuatro para liquidar con la entidad, según el artículo 11 de la Ley 1150 de 2007, y dos para la liquidación interna); para los proyectos de iniciativa institucional sin entidad externa, como la educación continua abierta al público, el plazo planeado más dos meses \parencite{circular015}. Esa regla rige todo el periodo de este estudio; la Circular 02 de 2022 la ratificó y exigió cerrar y liquidar todas las iniciativas en Hermes y en Quipu \parencite{circular02_2022}, y la Circular conjunta 005 de 2026 la reiteró \parencite{circular005}. Desde 2015, además, todo proyecto debe registrarse en Hermes \parencite{resolucion09}. En este trabajo, «a tiempo» significa liquidado dentro de ese plazo registrado, no dentro del plazo legal máximo.
 
-\paragraph{Plazos legales con entidad contratante.} Los contratos de tracto sucesivo deben liquidarse; en el acta constan los acuerdos y conciliaciones con los que las partes se declaran a paz y salvo (Ley 80 de 1993, art.~60) \parencite{ley80}. El artículo 11 de la Ley 1150 de 2007 fija el plazo: liquidación de mutuo acuerdo dentro del término pactado o, a falta de pacto, dentro de los cuatro meses siguientes a la terminación; si no hay acuerdo, la entidad puede liquidar unilateralmente en los dos meses siguientes, y vencido ese término la liquidación aún puede hacerse dentro de los dos años siguientes \parencite{ley1150}. Ese límite coincide con el de caducidad del medio de control contractual, que corre dos años después de vencidos los cuatro más dos meses (Ley 1437 de 2011, art.~164, num.~2, lit.~j) \parencite{ley1437,cce_liquidacion}. El límite legal efectivo es, entonces, de unos 30 meses después del fin de la ejecución (4 + 2 + 24), cercano al de la categoría de extemporaneidad de la Matriz (más de 25 meses después de un plazo de 6 meses, es decir, unos 31 meses). Cuando la Universidad actúa como contratista, se sujeta al régimen legal del contratante (Resolución 1551 de 2014, art.~96) \parencite{resolucion1551}, y la liquidación del acuerdo de voluntades es competencia de la entidad.
-
-\paragraph{Plazos internos.} La Circular 015 de 2015 de la Gerencia Nacional Financiera y Administrativa fijó la duración de cada proyecto en Quipu: para los convenios y contratos, el plazo pactado más seis meses (cuatro para liquidar con la entidad y dos para la liquidación interna); para los proyectos de iniciativa institucional sin entidad externa, como la educación continua abierta al público, el plazo planeado más dos meses \parencite{circular015}. Esta es la regla que registra el campo \texttt{FECHA LIQUIDACION QUIPU} durante todo el periodo del estudio. La Circular 02 de 2022 de la Vicerrectoría de Investigación la ratificó, exigió cerrar y liquidar todas las iniciativas en Hermes y en Quipu y enumeró los pasos de la etapa en Hermes, del acta de liquidación y la ficha de cierre hasta el soporte del RUP y el cierre en Quipu \parencite{circular02_2022}. La Circular conjunta 005 de 2026 reiteró los mismos plazos, permitió un acta de entrega formal cuando la entidad no responde y precisó que el cierre administrativo interno no sustituye la liquidación con la entidad; su motivación es que los proyectos abiertos impiden a los profesores dirigir proyectos nuevos \parencite{circular005}.
-
-\paragraph{Registro y seguimiento.} Desde el 1 de enero de 2015, Hermes es la herramienta única de información de la extensión y en él debe registrarse todo proyecto (Resolución 09 de 2014, arts.~1 y 4); los vicedecanos y directores de sede verifican ese registro (art.~5) \parencite{resolucion09}. Entre 2016 y 2017 se expidieron las orientaciones para usar Hermes Extensión 2.0 en la legalización, la ejecución y la liquidación \parencite{circular033,circular007}. Hermes genera alertas, entre ellas por retraso en la liquidación, y el director debe actualizar cada mes el avance técnico y financiero \parencite{circular02_2022}. Hay además un incentivo económico al cierre: el último pago de los servicios académicos remunerados del director, no inferior al 20~\% de su valor total, solo se hace una vez liquidado el proyecto con la entidad y dentro de la Universidad \parencite{circular01_2020}.
-
-En este trabajo, «a tiempo» significa liquidado dentro del plazo registrado en el campo \texttt{FECHA LIQUIDACION QUIPU} de Hermes (dos o seis meses después del fin, según la Circular 015 de 2015), no dentro del plazo legal máximo. Es el plazo operativo con el que la Universidad hace seguimiento.
+El límite legal es más holgado: el artículo 11 de la Ley 1150 de 2007 da cuatro meses para liquidar de mutuo acuerdo, dos más para la liquidación unilateral y, vencidos ambos, dos años en los que la liquidación aún puede hacerse \parencite{ley1150,cce_liquidacion}. El límite efectivo es entonces de unos 30 meses después del fin de la ejecución (4 + 2 + 24), cercano a la categoría de extemporaneidad de la Matriz de Seguimiento (más de 25 meses después de un plazo de 6 meses, es decir, unos 31 meses): pasado ese punto, el atraso ya no es solo operativo sino que compromete la posibilidad legal de liquidar.
 
 \subsection{Por qué un análisis estadístico}
-El seguimiento institucional describe el atraso de cada proyecto en la fecha de corte, pero no responde cuánto tarda en general un proyecto en liquidarse, de qué depende ni qué actores se apartan de lo esperado. Responderlo exige tres cuidados. Primero, muchos proyectos aún no se han liquidado: promediar solo los liquidados subestima el tiempo real, así que se usa análisis de supervivencia, que incorpora la información parcial de los no liquidados. Segundo, comparar porcentajes crudos entre sedes o directores sería injusto, porque manejan proyectos distintos: se ajusta por tipo de proyecto y se compara con límites de control exactos que reconocen la variación entre actores. Tercero, un pronóstico útil debe probarse con proyectos posteriores a los usados para construirlo.
+El seguimiento institucional describe el atraso de cada proyecto en la fecha de corte, pero no responde cuánto tarda en general un proyecto en liquidarse, de qué depende ni qué actores se apartan de lo esperado. Responderlo exige tres cuidados. Primero, muchos proyectos aún no se han liquidado: promediar solo los liquidados subestima el tiempo real, así que se usa análisis de supervivencia, que incorpora la información parcial de los no liquidados. Segundo, comparar porcentajes crudos entre sedes o facultades sería injusto, porque manejan proyectos distintos: se ajusta por tipo de proyecto y se compara con límites exactos que reconocen la variación entre actores. Tercero, un pronóstico útil debe probarse con proyectos posteriores a los usados para construirlo.
 
 \subsection{Aporte y alcance}
-El trabajo deja un flujo reproducible que integra las fuentes, mide su calidad, cuantifica el cumplimiento del plazo, identifica factores y actores y produce un pronóstico para los proyectos vigentes. Está escrito como un paquete de Python con pruebas automáticas, de modo que se puede volver a ejecutar con cada corte de los sistemas, y este documento toma sus cifras, tablas y figuras directamente de los resultados. El alcance es descriptivo y predictivo: las asociaciones que se reportan no son efectos causales.
+El trabajo deja un flujo reproducible que integra las fuentes, mide su calidad, cuantifica el cumplimiento del plazo, identifica factores y actores, produce un pronóstico para los proyectos vigentes y describe la concentración de la actividad. Está escrito como un paquete de Python con pruebas automáticas, de modo que se puede volver a ejecutar con cada corte de los sistemas, y este documento toma sus cifras, tablas y figuras directamente de los resultados. El alcance es descriptivo y predictivo: las asociaciones que se reportan no son efectos causales.
 
 % =============================================================================
-% 5. OBJETIVOS
+% 3. OBJETIVOS
 % =============================================================================
 \section{Objetivos}
 \subsection{Objetivo general}
-Caracterizar la actividad de extensión de la Universidad Nacional de Colombia y anticipar el tiempo de liquidación de sus proyectos a partir de la integración de los sistemas Hermes y Quipu.
+Caracterizar la actividad de extensión de la Universidad Nacional de Colombia y el cierre de sus proyectos, a partir de la integración de Hermes y Quipu, para establecer cuánto tardan en liquidarse, qué se asocia con la demora y de quién depende la actividad.
 
 \subsection{Objetivos específicos}
 \begin{enumerate}
-\item Construir una base integrada de Hermes, Quipu, el RUP y las alertas, y establecer su cobertura y la concordancia entre sistemas, para saber qué tan confiables son los análisis que se apoyan en ella.
-\item Describir qué servicios de extensión se contratan, con qué clientes, a qué valor y cómo se relacionan directores y entidades, para dar contexto a los factores del tiempo de liquidación.
-\item Estimar el tiempo hasta la liquidación y la proporción de proyectos liquidados dentro del plazo registrado, e identificar las características del proyecto asociadas con la demora.
-\item Identificar las sedes, facultades, directores y entidades que liquidan a tiempo más o menos de lo esperado según el tipo de proyectos que manejan.
-\item Pronosticar, con la información disponible al iniciar cada proyecto, la categoría de la Matriz de Seguimiento en que se liquidará, y medir la calidad de ese pronóstico en proyectos posteriores.
-\item Describir y pronosticar el valor mensual contratado en ejecución, y estimar el cambio asociado al aislamiento de 2020.
+\item Estimar el tiempo hasta la liquidación y la proporción liquidada a tiempo, verificando la confiabilidad del registro, e identificar las características del proyecto asociadas con la demora (M1).
+\item Identificar las sedes y facultades que liquidan a tiempo más o menos de lo esperado según su tipo de proyectos (M2).
+\item Pronosticar, al inicio de cada proyecto, la categoría de la Matriz de Seguimiento en que se liquidará, y medir la calidad del pronóstico en proyectos posteriores (M3).
+\item Describir qué servicios se contratan y a qué valor, y medir la concentración del valor total y del valor pendiente de liquidar (M4).
+\item Medir cuánto depende la relación con las entidades contratantes de un grupo pequeño de directores (M5).
+\item Modelar y pronosticar el valor mensual contratado en ejecución y evaluar el cambio asociado al aislamiento de 2020 (M6).
 \end{enumerate}
 
 % =============================================================================
-% 6. METODOLOGÍA
+% 4. METODOLOGÍA
 % =============================================================================
 \section{Metodología}
-\subsection{Tipo de estudio}
-Es un estudio observacional, retrospectivo y de cohorte, con registros administrativos. La cohorte principal son los proyectos que terminaron su ejecución desde el 1 de enero de 2018; cada proyecto se sigue desde el fin de su ejecución (origen del tiempo) hasta su liquidación (evento) o hasta la fecha de corte (censura por la derecha). Los datos faltantes de las covariables categóricas se conservan como la categoría «Sin dato», para no perder proyectos; su efecto se evalúa con un análisis de sensibilidad (sección~\ref{sec:m3}).
-
-\subsection{Integración de las fuentes (M0)}
-Quipu trae una fila por proyecto y fuente de financiación; se resume a una fila por proyecto con llave empresa más código, porque el mismo código existe en empresas distintas. El cruce con Hermes se hace por empresa y código; si no coincide, se acepta solo el código cuando es único en Quipu y ambos registros son de la misma sede. El valor del proyecto se toma de Hermes, porque Quipu lo sobreestima al volver a sumar el saldo de cada nueva vigencia. Se analizan los proyectos establecidos (en ejecución, en liquidación o liquidados); los que están en formulación o salieron del ciclo de vida solo se describen. La calidad del cruce se mide con proporciones con intervalo de Wilson, kappa de Cohen y pruebas chi-cuadrado con p-valor de Monte Carlo cuando hay frecuencias esperadas bajas.
+\subsection{Tipo de estudio y fuentes}
+Es un estudio observacional, retrospectivo y de cohorte, con registros administrativos. La cohorte principal son los proyectos que terminaron su ejecución desde el 1 de enero de 2018; cada proyecto se sigue desde el fin de su ejecución (origen del tiempo) hasta su liquidación (evento) o hasta la fecha de corte (censura por la derecha). Quipu trae una fila por proyecto y fuente de financiación; se resume a una fila por proyecto con llave empresa más código, porque el mismo código existe en empresas distintas, y el cruce con Hermes se hace por esa llave (M0). El valor del proyecto se toma de Hermes, porque Quipu lo sobreestima al volver a sumar el saldo de cada nueva vigencia. Se analizan los proyectos establecidos (en ejecución, en liquidación o liquidados); los que están en formulación o salieron del ciclo de vida solo se describen. Los datos faltantes de las covariables categóricas se conservan como la categoría «Sin dato», para no perder proyectos; su efecto se evalúa con un análisis de sensibilidad (sección~\ref{sec:m1}).
 
 \subsection{Población, evento y censura}
 \begin{itemize}
-\item \textbf{Población de M3, M4 y M5:} \cifra{m3_n} proyectos establecidos que terminaron su ejecución entre el 1 de enero de 2018 y la fecha de corte (tabla~\ref{tab:poblacion}). Los proyectos que terminaron antes solo están en Hermes si seguían abiertos cuando se implantó el registro obligatorio en 2015 \parencite{resolucion09}; incluirlos sesgaría la muestra hacia los proyectos lentos (truncamiento por la izquierda). Se excluyen \cifra{m3_excluidos} proyectos con fecha de liquidación anterior al fin de la ejecución.
-\item \textbf{Evento:} liquidación registrada en Hermes, es decir, subestado «Liquidado» con fecha en \texttt{FECHA FIN PROCESO LIQUIDACION} (o, si falta, en \texttt{FECHA RESOLUCION LIQUIDACION}). Es el mismo constructo que usa la Matriz de Seguimiento, que se alimenta de Hermes. Hermes es la base principal de este análisis; Quipu solo se usa para dimensionar la discrepancia (sección~\ref{sec:evento}).
+\item \textbf{Población de M1, M2 y M3:} \cifra{m1_n} proyectos establecidos que terminaron su ejecución entre el 1 de enero de 2018 y la fecha de corte (tabla~\ref{tab:poblacion}). Los proyectos que terminaron antes solo están en Hermes si seguían abiertos cuando se implantó el registro obligatorio en 2015 \parencite{resolucion09}; incluirlos sesgaría la muestra hacia los proyectos lentos (truncamiento por la izquierda). Se excluyen \cifra{m1_excluidos} proyectos con fecha de liquidación anterior al fin de la ejecución.
+\item \textbf{Evento:} liquidación registrada en Hermes, es decir, subestado «Liquidado» con fecha en \texttt{FECHA FIN PROCESO LIQUIDACION} (o, si falta, en \texttt{FECHA RESOLUCION LIQUIDACION}). Es el mismo constructo que usa la Matriz de Seguimiento. Hermes es la base principal; Quipu solo dimensiona la discrepancia del evento (sección~\ref{sec:m0}).
 \item \textbf{Tiempo:} días entre \texttt{FECHA FIN EJECUCION} y la liquidación; para los no liquidados, días hasta la fecha de corte.
 \item \textbf{Censura:} administrativa, por la fecha de corte. Se supone no informativa: un proyecto censurado tiene la misma probabilidad futura de liquidarse que uno igual que siga en observación.
-\item \textbf{Población de M1 y M2:} proyectos establecidos que iniciaron desde 2018. \textbf{Población de M6:} todos los proyectos con valor y fechas, de enero de 2017 a agosto de 2026; los dos últimos meses, incompletos, se excluyen.
+\item \textbf{Población de M4 y M5:} proyectos establecidos que iniciaron desde 2018. \textbf{Población de M6:} todos los proyectos con valor y fechas, de enero de 2017 a agosto de 2026; los dos últimos meses, incompletos, se excluyen.
 \end{itemize}
 
 \subsection{La Matriz de Seguimiento a Proyectos de Extensión}\label{sec:matriz}
-La Matriz de Seguimiento a Proyectos de Extensión es un instrumento de elaboración propia, creado por el autor a comienzos de 2026; no es un estándar de la Universidad. Su propósito es priorizar la gestión de los proyectos que no se han liquidado. Cada fila es un proyecto y sus columnas se organizan en bloques: identificación (sede, código, modalidad, director y entidad); estado esperado según las fechas frente al estado registrado y su correspondencia entre Hermes y Quipu; acción sugerida; grupo de gestión Hermes-Quipu; meses vencidos; categoría de alerta; alertas activas en Hermes; y seguimiento de la gestión. Los meses vencidos se cuentan como días/30 desde una fecha de referencia hasta la fecha de corte y se clasifican en seis categorías: 0 no vencido ($\leq 0$ meses), 1 alerta baja ($\leq 6$), 2 alerta media ($\leq 10$), 3 alerta media alta ($\leq 15$), 4 alerta alta ($\leq 25$) y 5 extemporaneidad ($> 25$). Los cortes de 6, 10, 15 y 25 meses son una convención operativa del autor, no un resultado estadístico; el de 25 meses se acerca al límite legal efectivo de unos 30 meses descrito en la justificación. El código replica estas reglas para que M3, M4 y M5 hablen el mismo lenguaje de la Matriz.
+La Matriz de Seguimiento a Proyectos de Extensión es un instrumento de elaboración propia, creado por el autor a comienzos de 2026; no es un estándar de la Universidad. Su propósito es priorizar la gestión de los proyectos que no se han liquidado. Cada fila es un proyecto y sus columnas se organizan en bloques: identificación (sede, código, modalidad, director y entidad); estado esperado según las fechas frente al estado registrado y su correspondencia entre Hermes y Quipu; acción sugerida; grupo de gestión Hermes-Quipu; meses vencidos; categoría de alerta; alertas activas en Hermes; y seguimiento de la gestión. Los meses vencidos se cuentan como días/30 desde una fecha de referencia hasta la fecha de corte y se clasifican en seis categorías: 0 no vencido ($\leq 0$ meses), 1 alerta baja ($\leq 6$), 2 alerta media ($\leq 10$), 3 alerta media alta ($\leq 15$), 4 alerta alta ($\leq 25$) y 5 extemporaneidad ($> 25$). Los cortes son una convención operativa del autor, no un resultado estadístico; el de 25 meses se acerca al límite legal efectivo de unos 30 meses. El código replica estas reglas para que M1, M2 y M3 hablen el mismo lenguaje de la Matriz.
 
 \subsection{Variables}
 La tabla~\ref{tab:diccionario} define cada variable, su unidad y sus categorías. El valor se expresa en salarios mínimos del año de inicio (SMMLV) para comparar proyectos de distintos años. En M6 la variable es el \emph{valor contratado en ejecución}: el valor de cada contrato se reparte de manera uniforme entre los días de su ejecución y se suma por mes, en pesos constantes con el IPC del DANE \parencite{dane_ipc}. No mide la ejecución financiera (pagos o gastos) ni registra suspensiones; es una medida de la actividad contratada vigente en cada mes.
 
 \subsection{Métodos por objetivo}
-La tabla~\ref{tab:metodos} relaciona cada objetivo con su método, los resultados que lo responden y la conclusión correspondiente. El análisis se programó en Python 3.13 con las bibliotecas statsmodels y lifelines \parencite{statsmodels,lifelines}, entre otras (sección~\ref{sec:codigo}).
+La tabla~\ref{tab:metodos} relaciona cada objetivo con su módulo, su método, los resultados que lo responden y la conclusión correspondiente. El análisis se programó en Python 3.13 con las bibliotecas statsmodels y lifelines \parencite{statsmodels,lifelines}, entre otras (anexo~\ref{sec:codigo}).
 
 \begingroup\footnotesize
-\begin{xltabular}{\linewidth}{>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{2cm}}
-\caption{Objetivos específicos, métodos, resultados y conclusiones}\label{tab:metodos}\\
+\begin{xltabular}{\linewidth}{>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{1.9cm}}
+\caption{Objetivos específicos, módulos, métodos, resultados y conclusiones}\label{tab:metodos}\\
 \toprule
-\textbf{Objetivo} & \textbf{Método} & \textbf{Resultados} & \textbf{Conclusión} \\
+\textbf{Objetivo y módulo} & \textbf{Método} & \textbf{Resultados} & \textbf{Conclusión} \\
 \midrule\endfirsthead
 \toprule
-\textbf{Objetivo} & \textbf{Método} & \textbf{Resultados} & \textbf{Conclusión} \\
+\textbf{Objetivo y módulo} & \textbf{Método} & \textbf{Resultados} & \textbf{Conclusión} \\
 \midrule\endhead
 \bottomrule\endfoot
-1. Integración y calidad (M0) & Regla de cruce; proporciones con IC de Wilson; kappa de Cohen; chi-cuadrado con Monte Carlo; muestra de auditoría de Neyman & Tablas \ref{tab:cobertura}, \ref{tab:concordancia}, \ref{tab:evento_quipu}, \ref{tab:auditoria} & Conclusión 1 \\
-2. Contexto (M1, M2) & ANOVA de una vía con Welch, Kruskal-Wallis y Games-Howell; Gini y HHI; red bipartita con modularidad de Barber; agrupamientos & Tablas \ref{tab:anova}, \ref{tab:concentracion}; anexo~\ref{sec:anexo_m1m2} & Conclusión 2 \\
-3. Tiempo de liquidación (M3) & Kaplan-Meier; log-rank (estratificada); RMST; Cox y AFT log-logístico con errores robustos por director; sensibilidad & Tablas \ref{tab:curvas} a \ref{tab:sens_valor}; figuras \ref{fig:m3_total} a \ref{fig:m3_bosque} & Conclusión 3 \\
-4. Actores (M4) & Regresión logística; estandarización indirecta; Poisson-binomial exacta; embudo con sobredispersión & Tablas \ref{tab:ajuste_m4} a \ref{tab:directores_m4}; figuras \ref{fig:m4_sede}, \ref{fig:m4_facultad} & Conclusión 4 \\
-5. Alerta temprana (M5) & AFT y Cox; validación interna y temporal; índice C, AUC, Brier y calibración & Tablas \ref{tab:seleccion_m5} a \ref{tab:alertas_m5}; figura \ref{fig:m5_categorias} & Conclusión 5 \\
-6. Valor contratado (M6) & Box-Cox; STL; ADF, PP y KPSS; ARMA con efectos fijos e intervención; función de transferencia; validación de supuestos; Diebold-Mariano & Tablas \ref{tab:preparacion_m6} a \ref{tab:sens_m6}; figuras \ref{fig:m6_serie} a \ref{fig:m6_pronostico} & Conclusión 6 \\
+1. Tiempo hasta la liquidación (M0 y M1) & Cruce con IC de Wilson y kappa de Cohen; Kaplan-Meier; log-rank simple y estratificada; Grambsch-Therneau; AFT elegido por AIC con Cox-Snell; IC robustos por director (bootstrap de conglomerados) & Tablas \ref{tab:calidad} a \ref{tab:aft}; figuras \ref{fig:m0_valor} a \ref{fig:m1_bosque} & Conclusión 1 \\
+2. Actores (M2) & Regresión logística sin actores (estandarización indirecta); O/E con colas exactas Poisson-binomial; sobredispersión $\phi$; gráfico de embudo & Tablas \ref{tab:ajuste_m2}, \ref{tab:actores}; figura \ref{fig:m2_embudo} & Conclusión 2 \\
+3. Alerta temprana (M3) & AFT con validación interna y temporal; índice C, AUC, Brier y calibración; prueba usada una sola vez & Tablas \ref{tab:eleccion_m3}, \ref{tab:prueba_m3}; figura \ref{fig:m3_categorias} & Conclusión 3 \\
+4. Portafolio, concentración y puente (M4) & ANOVA del log del valor (Welch, Games-Howell, Kruskal-Wallis, Wald robusto); Gini con IC bootstrap y curva de Lorenz; puente descriptivo & Tablas \ref{tab:portafolio} a \ref{tab:puente}; figura \ref{fig:m4_lorenz} & Conclusión 4 \\
+5. Dependencia de pocos directores (M5) & Red bipartita director-entidad; fragilidad: retiro dirigido frente a retiros al azar con IC de percentiles & Tabla \ref{tab:estructura}; figura \ref{fig:m5_fragilidad} & Conclusión 5 \\
+6. Evolución mensual (M6) & Box-Cox; fuerza estacional; ADF, PP y KPSS; ARMA con efectos fijos e intervención; validación de supuestos; MAPE y Diebold-Mariano con origen móvil & Tablas \ref{tab:identificacion_m6} a \ref{tab:validacion_m6}; figuras \ref{fig:m6_serie} a \ref{fig:m6_pronostico} & Conclusión 6 \\
 \end{xltabular}
 \endgroup
 
 \subsection{Análisis de sensibilidad}
-Se repiten los resultados centrales bajo supuestos alternativos: (i) modelo AFT sin los proyectos sin valor registrado; (ii) errores estándar robustos por director en M1, M3 y M4; (iii) log-rank estratificada por modalidad; (iv) en M6, el efecto de la intervención en todos los modelos válidos, una función de transferencia con decaimiento, indicadores de meses atípicos, una tendencia lineal e intervalos de pronóstico por bootstrap.
+Se repiten los resultados centrales bajo supuestos alternativos: (i) modelo AFT sin los proyectos sin valor registrado; (ii) IC robustos por director en M1 y sobredispersión en M2; (iii) log-rank estratificada por modalidad; (iv) en M6, el efecto de la intervención en todos los modelos válidos e indicadores de meses atípicos.
 
 \subsection{Reglas propias del analista}
-Algunas decisiones no provienen de un método sino del criterio del analista y se declaran como tales: tamaños mínimos de grupo para estimar curvas o clasificar actores (10 a 100 según el análisis); cortes de duración de 3, 6 y 12 meses; agrupación de tipos de servicio por palabras clave; el suavizado del historial del director en M5 (media posterior de un modelo beta-binomial con previa $\mathrm{Beta}(2p_0,\,2(1-p_0))$); el mínimo de 30 proyectos por tipo de servicio en el ANOVA; el umbral de 3 desviaciones estándar para los meses atípicos de M6; y el margen mínimo de 1,01 en el módulo de las raíces de los modelos ARMA.
+Algunas decisiones no provienen de un método sino del criterio del analista y se declaran como tales: tamaños mínimos de grupo para estimar curvas o clasificar actores (10 a 100 según el análisis); cortes de duración de 3, 6 y 12 meses; agrupación de tipos de servicio por palabras clave; el suavizado del historial del director en M3 (media posterior de un modelo beta-binomial con previa $\mathrm{Beta}(2p_0,\,2(1-p_0))$); el mínimo de 30 proyectos por tipo de servicio en el ANOVA; el redondeo de $\lambda$ de Box-Cox a valores interpretables; el umbral de fuerza estacional $F_s>0{,}64$ para diferenciar estacionalmente; el nivel del 1~\% en las pruebas de raíz unitaria; la lectura de la pendiente de Cox-Snell (aceptable si dista de 1 menos de 0,1); el umbral de 3 desviaciones estándar para los meses atípicos de M6; y el margen mínimo de 1,01 en el módulo de las raíces ARMA.
 
 % =============================================================================
-% 7. REFERENTE TEÓRICO
+% 5. REFERENTE TEÓRICO
 % =============================================================================
 \section{Referente teórico}
 En adelante, $T_i$ es el tiempo hasta la liquidación del proyecto $i$, $C_i$ su tiempo de censura, $t_i=\min(T_i,C_i)$ el tiempo observado, $\delta_i=\mathbb{1}(T_i\leq C_i)$ el indicador de evento y $\mathbf{x}_i$ sus covariables.
 
-\subsection{Proporciones, concordancia y tablas de contingencia}
+\subsection{Proporciones y concordancia (M0)}
 Para una proporción $\hat p=x/n$, el intervalo de \textcite{wilson1927} resuelve $|\hat p-p|\leq z\sqrt{p(1-p)/n}$:
 \begin{equation}
 \frac{\hat p+\frac{z^2}{2n}\pm z\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}}{1+\frac{z^2}{n}},
@@ -210,252 +200,244 @@ y conserva la cobertura nominal mejor que el de Wald cuando $p$ es extrema \pare
 \begin{equation}
 \kappa=\frac{p_o-p_e}{1-p_e},
 \end{equation}
-donde $p_o$ es el acuerdo observado y $p_e$ el esperado por azar con las marginales; \textcite{landis1977} proponen su lectura por rangos. La independencia en una tabla $r\times c$ se contrasta con $\chi^2=\sum_{ij}(O_{ij}-E_{ij})^2/E_{ij}$ \parencite{agresti2002}; si más del 20~\% de las celdas tiene $E_{ij}<5$ \parencite{cochran1954}, el p-valor se obtiene por Monte Carlo \parencite{hope1968}. Las celdas que más contribuyen se identifican con los residuos ajustados de \textcite{haberman1973}, $r_{ij}=(O_{ij}-E_{ij})/\sqrt{E_{ij}(1-p_{i\cdot})(1-p_{\cdot j})}$, aproximadamente $N(0,1)$ bajo independencia.
+donde $p_o$ es el acuerdo observado y $p_e$ el esperado por azar con las marginales; \textcite{landis1977} proponen su lectura por rangos: de 0,61 a 0,80 es sustancial y más de 0,80, casi perfecto.
 
-\subsection{Análisis de varianza de una vía}
-Con $k$ grupos, el modelo es $y_{gj}=\mu_g+\varepsilon_{gj}$, con errores independientes, normales y de varianza común; la prueba $F=\mathrm{CM}_{\text{entre}}/\mathrm{CM}_{\text{dentro}}$ contrasta $H_0:\mu_1=\dots=\mu_k$ \parencite{montgomery2017}. La normalidad de los residuos se revisa con \textcite{dagostino1973} y la igualdad de varianzas con Levene centrada en la mediana \parencite{brown1974}. Si las varianzas difieren, el ANOVA de \textcite{welch1951} pondera cada grupo por $w_g=n_g/s_g^2$ y conserva el nivel; las comparaciones por pares de \textcite{games1976} usan el error estándar $\sqrt{(s_a^2/n_a+s_b^2/n_b)/2}$ con grados de libertad de Welch y la distribución del rango estudentizado. La prueba de \textcite{kruskal1952} es el contraste no paramétrico. En datos observacionales los grupos no se asignan al azar, así que el ANOVA describe diferencias, no efectos; si las observaciones se agrupan (proyectos de un mismo director), la prueba de Wald con errores robustos por conglomerado corrige la dependencia \parencite{cameron2015}.
-
-\subsection{Análisis de supervivencia}
+\subsection{Análisis de supervivencia (M1)}
 La función de supervivencia es $S(t)=P(T>t)$. Con $d_j$ eventos y $n_j$ proyectos en riesgo en cada tiempo de evento $t_j$, el estimador de \textcite{kaplan1958} y la varianza de Greenwood son
 \begin{equation}
 \hat S(t)=\prod_{t_j\leq t}\left(1-\frac{d_j}{n_j}\right),\qquad
 \widehat{\mathrm{Var}}\big[\hat S(t)\big]=\hat S(t)^2\sum_{t_j\leq t}\frac{d_j}{n_j(n_j-d_j)}.
 \end{equation}
-La prueba log-rank compara $G$ curvas con $U_g=\sum_j(d_{gj}-d_j n_{gj}/n_j)$ y su matriz de varianza hipergeométrica; el estadístico $U^\top V^{-1}U$ sigue una $\chi^2_{G-1}$ bajo $H_0$. La versión estratificada suma $U$ y $V$ sobre los estratos \parencite{klein2003}. Cuando las curvas se cruzan, la mediana resume mal; el tiempo medio restringido \parencite{royston2013}
-\begin{equation}
-\mathrm{RMST}(\tau)=\int_0^{\tau}S(t)\,dt
-\end{equation}
-es el tiempo promedio sin liquidar dentro del horizonte $\tau$, y su varianza se estima con el método de Greenwood \parencite{klein2003}.
+El intervalo de $\hat S(t)$ usa la transformación $\log(-\log \hat S)$, que respeta el rango $(0,1)$, y la mediana con su intervalo se lee donde la curva y su banda cruzan 0,5 \parencite{klein2003}. La prueba log-rank compara $G$ curvas con $U_g=\sum_j(d_{gj}-d_j n_{gj}/n_j)$ y su matriz de varianza hipergeométrica; el estadístico $U^\top V^{-1}U$ sigue una $\chi^2_{G-1}$ bajo $H_0$ y supone observaciones independientes. La versión estratificada suma $U$ y $V$ sobre los estratos y ajusta la comparación por la composición del estrato \parencite{klein2003}. Cuando las curvas se cruzan, ni la mediana ni una sola prueba resumen bien la diferencia; en ese caso se comparan las proporciones liquidadas a horizontes fijos (12 y 24 meses) con sus intervalos.
 
 Con censura no informativa, la verosimilitud de un modelo paramétrico es
 \begin{equation}
 L(\boldsymbol\theta)=\prod_{i=1}^{n}f(t_i\mid\mathbf x_i)^{\delta_i}\,S(t_i\mid\mathbf x_i)^{1-\delta_i}.
 \end{equation}
-El modelo de \textcite{cox1972} supone $h(t\mid\mathbf x)=h_0(t)\exp(\mathbf x^\top\boldsymbol\beta)$, con riesgos proporcionales, que se verifican con los residuos de \textcite{schoenfeld1982} \parencite{grambsch1994}. El modelo de tiempo de falla acelerado (AFT) supone
+El modelo de \textcite{cox1972} supone riesgos proporcionales, $h(t\mid\mathbf x)=h_0(t)\exp(\mathbf x^\top\boldsymbol\beta)$; aquí se usa solo para verificar ese supuesto con la prueba de \textcite{grambsch1994} sobre los residuos de \textcite{schoenfeld1982}, con el tiempo transformado por rangos. El modelo de tiempo de falla acelerado (AFT) supone
 \begin{equation}
 \log T=\mu+\mathbf x^\top\boldsymbol\beta+\sigma\varepsilon,
 \end{equation}
-y, si $\varepsilon$ sigue una distribución logística, $T$ es log-logística con $S(t\mid\mathbf x)=\{1+(t/\lambda)^{1/\sigma}\}^{-1}$ y $\lambda=\exp(\mu+\mathbf x^\top\boldsymbol\beta)$. La razón de tiempo $\exp(\beta_k)$ multiplica todos los cuantiles del tiempo: 1,5 significa que el grupo tarda 1,5 veces lo que tarda la referencia \parencite{wei1992,collett2015,kalbfleisch2002}. Es la extensión de la regresión lineal sobre $\log T$ al caso con censura. Para la log-logística, $\log[(1-S)/S]=(\log t-\mu-\mathbf x^\top\boldsymbol\beta)/\sigma$ es lineal en $\log t$ y paralela entre grupos, lo que da un diagnóstico gráfico \parencite{collett2015}. El ajuste global se revisa con los residuos de \textcite{coxsnell1968}, $r_i=-\log\hat S(t_i\mid\mathbf x_i)$, que siguen una exponencial unitaria si el modelo es correcto. Las distribuciones se comparan con el AIC \parencite{akaike1974}. Como los proyectos de un mismo director no son independientes, los errores se corrigen con el estimador sándwich por conglomerado en el modelo de Cox \parencite{lin1989} y con bootstrap por conglomerados en el AFT \parencite{cameron2015}.
+con $\varepsilon$ de valor extremo, normal o logístico, es decir, $T$ Weibull, log-normal o log-logística; la distribución se elige por el AIC \parencite{akaike1974}. Si $\varepsilon$ es logístico, $S(t\mid\mathbf x)=\{1+(t/\lambda)^{1/\sigma}\}^{-1}$ con $\lambda=\exp(\mu+\mathbf x^\top\boldsymbol\beta)$. La razón de tiempo $\exp(\beta_k)$ multiplica todos los cuantiles del tiempo: 1,5 significa que el grupo tarda 1,5 veces lo que tarda la referencia \parencite{wei1992,collett2015,kalbfleisch2002}. Para la log-logística, $\log[(1-S)/S]=(\log t-\mu-\mathbf x^\top\boldsymbol\beta)/\sigma$ es lineal en $\log t$ y paralela entre grupos, lo que da un diagnóstico directo; como un AFT desplaza la escala del tiempo, no admite curvas que se cruzan, y ese diagnóstico lo hace visible \parencite{collett2015}. El ajuste global se revisa con los residuos de \textcite{coxsnell1968}, $r_i=-\log\hat S(t_i\mid\mathbf x_i)$, que siguen una exponencial unitaria si el modelo es correcto; la pendiente de su riesgo acumulado resume el diagnóstico (1 = ajuste perfecto). Como los proyectos de un mismo director no son independientes, los intervalos del AFT se corrigen con bootstrap por conglomerados: se remuestrean directores completos y se toman percentiles \parencite{cameron2015}.
 
-\subsection{Regresión logística y estandarización indirecta}
-La regresión logística modela $\operatorname{logit}P(Y_i=1)=\mathbf x_i^\top\boldsymbol\beta$ \parencite{hosmer2013}. Su discriminación se mide con el AUC y su ajuste con la prueba de \textcite{hosmer1980}, cuya potencia crece con $n$ \parencite{paul2013}; con al menos 10 eventos por parámetro se limita el sobreajuste \parencite{peduzzi1996}. En la estandarización indirecta, el modelo no incluye al actor evaluado: cada proyecto recibe su probabilidad esperada $\hat p_i$, y para cada actor se comparan los observados $O=\sum_i y_i$ con los esperados $E=\sum_i\hat p_i$ mediante $O/E$.
+\subsection{Regresión logística, estandarización indirecta y embudo (M2)}
+La regresión logística modela $\operatorname{logit}P(Y_i=1)=\mathbf x_i^\top\boldsymbol\beta$ \parencite{hosmer2013}. Su discriminación se mide con el AUC y su calibración con la prueba de \textcite{hosmer1980}, que agrupa los casos en $g=10$ deciles de probabilidad ajustada y compara observados con esperados:
+\begin{equation}
+\chi^2_{\mathrm{HL}}=\sum_{g=1}^{10}\frac{(O_g-E_g)^2}{E_g\,(1-E_g/n_g)}\sim\chi^2_{g-2};
+\end{equation}
+su potencia crece con $n$ \parencite{paul2013}, así que se complementa con la diferencia máxima por decil. La colinealidad se revisa con el factor de inflación de la varianza (VIF) y el sobreajuste se limita con al menos 10 eventos por parámetro \parencite{peduzzi1996}. En la estandarización indirecta, el modelo no incluye al actor evaluado: cada proyecto recibe su probabilidad esperada $\hat p_i$, y para cada actor se comparan los observados $O=\sum_i y_i$ con los esperados $E=\sum_i\hat p_i$ mediante $O/E$.
 
-\subsection{Distribución Poisson-binomial y gráfico de embudo}
-Bajo $H_0$ (el actor se comporta como se espera para sus proyectos), $O$ es una suma de Bernoulli independientes con probabilidades distintas, es decir, una variable Poisson-binomial con
+Bajo $H_0$ (el actor se comporta como se espera para sus proyectos), $O$ es una suma de Bernoulli independientes con probabilidades distintas, una variable Poisson-binomial con
 \begin{equation}
 P(O=k)=\sum_{A\subseteq\{1,\dots,n\},\,|A|=k}\ \prod_{i\in A}p_i\prod_{i\notin A}(1-p_i),
 \end{equation}
-que se calcula exactamente por convolución. El actor se clasifica con las colas exactas $P(O\geq o)$ y $P(O\leq o)$. El intervalo de $O/E$ se obtiene invirtiendo esa prueba: se multiplican las odds de todos los proyectos por $\psi$ y se buscan los $\psi$ que dejan colas de 2,5~\%; con probabilidades iguales coincide con el de Clopper y Pearson. El gráfico de embudo \parencite{spiegelhalter2005a} ubica cada actor frente a su número de proyectos con límites de 95~\% y 99,8~\% que se estrechan al crecer $n$. Cuando los actores difieren entre sí más de lo que permite el azar, la sobredispersión se estima como $\hat\phi=\frac{1}{k}\sum_a z_a^2$ (con los $z_a$ winsorizados al 10~\%) y los límites se amplían multiplicando la varianza por $\hat\phi$ \parencite{spiegelhalter2005b}.
+que se calcula exactamente por convolución. El actor se clasifica con las colas exactas $P(O\geq o)$ y $P(O\leq o)$; su puntaje normal equivalente usa el punto medio, $z=-\Phi^{-1}\{P(O>o)+\tfrac{1}{2}P(O=o)\}$, que corrige la discretez. El intervalo de $O/E$ se obtiene invirtiendo la prueba exacta: se multiplican las odds de todos los proyectos por $\psi$ y se buscan los $\psi$ que dejan colas de 2,5~\%; con probabilidades iguales coincide con el de Clopper y Pearson. El gráfico de embudo \parencite{spiegelhalter2005a} ubica cada actor frente a su número de proyectos con límites de 95~\% y 99,8~\% que se estrechan al crecer $n$. Cuando los actores difieren entre sí más de lo que permite el azar, la sobredispersión se estima como $\hat\phi=\frac{1}{k}\sum_a z_a^2$ (con los $z_a$ winsorizados al 10~\%), se contrasta comparando $k\hat\phi$ con una $\chi^2_k$, y los límites se amplían multiplicando la varianza por $\hat\phi$ \parencite{spiegelhalter2005b}.
 
-\subsection{Validación de modelos de pronóstico}
-El índice C de \textcite{harrell1996} es la probabilidad de que, entre dos proyectos comparables, el de mayor riesgo pronosticado se liquide antes; 0,5 es azar y 1 es perfecto. En un horizonte fijo se usan el AUC, el puntaje de \textcite{brier1950}, $B=\frac{1}{n}\sum_i(\hat p_i-y_i)^2$, y la calibración de \textcite{cox1958}: la regresión logística de $y_i$ sobre $\operatorname{logit}\hat p_i$ con pendiente ideal 1 e intercepto (con la pendiente fija en 1) ideal 0 \parencite{steyerberg2019}. La validación temporal entrena con el pasado y evalúa con unidades posteriores \parencite{steyerberg2019}; los intervalos de las diferencias se obtienen por bootstrap \parencite{efron1979,efron1993}.
+\subsection{Validación de modelos de pronóstico (M3)}
+El índice C de \textcite{harrell1996} es la probabilidad de que, entre dos proyectos comparables, el de mayor riesgo pronosticado se liquide antes; 0,5 es azar y 1 es perfecto. En un horizonte fijo, con solo los proyectos que ya cumplieron esa fecha (sin censura), se usan el AUC, el puntaje de \textcite{brier1950}, $B=\frac{1}{n}\sum_i(\hat p_i-y_i)^2$, y la calibración de \textcite{cox1958}: la regresión logística de $y_i$ sobre $\operatorname{logit}\hat p_i$ con pendiente ideal 1 e intercepto (con la pendiente fija en 1) ideal 0 \parencite{steyerberg2019}. La validación temporal entrena con el pasado y evalúa con unidades posteriores; los intervalos de las diferencias de índice C se obtienen por bootstrap \parencite{steyerberg2019,efron1993}. De la curva $\hat S$ de cada proyecto salen las probabilidades de las categorías de la Matriz: con límites de días $l_0<l_1<\dots<l_5$ (el plazo y sus cortes de 6, 10, 15 y 25 meses vencidos), $P(\text{categoría } k)=\hat S(l_{k-1})-\hat S(l_k)$, y para un proyecto vigente que lleva $t_0$ días sin liquidarse el pronóstico se condiciona: $P(T\leq t\mid T>t_0)=1-\hat S(t)/\hat S(t_0)$.
 
-\subsection{Series de tiempo: Box-Jenkins con intervención}
-La varianza se estabiliza con la transformación de \textcite{boxcox1964}, $y^{(\lambda)}=(y^\lambda-1)/\lambda$, con $\lambda=0$ como logaritmo. Con $z_t=\log y_t$, efectos fijos mensuales $D_{mt}$ y una variable de intervención $I_t$, el modelo de regresión con errores ARMA es
+\subsection{Análisis de varianza y concentración (M4)}
+Con $k$ grupos, el ANOVA de una vía modela $y_{gj}=\mu_g+\varepsilon_{gj}$ con errores independientes, normales y de varianza común, y contrasta $H_0:\mu_1=\dots=\mu_k$ con $F=\mathrm{CM}_{\text{entre}}/\mathrm{CM}_{\text{dentro}}$ \parencite{montgomery2017}. La normalidad de los residuos se revisa con \textcite{dagostino1973} y la igualdad de varianzas con Levene centrada en la mediana \parencite{brown1974}. Si las varianzas difieren, el ANOVA de \textcite{welch1951} pondera cada grupo por $w_g=n_g/s_g^2$ y conserva el nivel; las comparaciones por pares de \textcite{games1976} usan el error estándar $\sqrt{(s_a^2/n_a+s_b^2/n_b)/2}$ con grados de libertad de Welch y la distribución del rango estudentizado, y la prueba de \textcite{kruskal1952} es el contraste no paramétrico. El tamaño del efecto es $\eta^2=1-\mathrm{SC}_{\text{residual}}/\mathrm{SC}_{\text{total}}$. En datos observacionales los grupos no se asignan al azar, así que el ANOVA describe diferencias, no efectos; como los proyectos de un mismo director se parecen, la prueba de Wald con errores robustos por conglomerado corrige esa dependencia \parencite{cameron2015}. La desigualdad del valor se resume con la curva de \textcite{lorenz1905} y el coeficiente de Gini,
+\begin{equation}
+G=\frac{\sum_{i=1}^{n}(2i-n-1)\,x_{(i)}}{n\sum_{i=1}^{n}x_i},
+\end{equation}
+con $x_{(1)}\leq\dots\leq x_{(n)}$, e intervalo por bootstrap \parencite{efron1993}.
+
+\subsection{Fragilidad de redes (M5)}
+La relación director-entidad se representa como una red bipartita: un director y una entidad se unen si tienen al menos un proyecto juntos. La dependencia se mide con un experimento de retiro: se quita una fracción de los directores y se calcula el valor que queda en entidades con al menos un director conocido (valor conservado). El retiro dirigido (de mayor a menor valor) se compara con retiros al azar, con un intervalo de percentiles sobre repeticiones; la diferencia entre ambos mide la tolerancia de la red a fallas aleatorias frente a ataques dirigidos \parencite{albert2000}. Una caída mucho más rápida bajo el retiro dirigido indica que la relación con los clientes depende de un grupo pequeño de directores.
+
+\subsection{Series de tiempo: Box-Jenkins con intervención (M6)}
+La varianza se estabiliza con la transformación de \textcite{boxcox1964}, $y^{(\lambda)}=(y^\lambda-1)/\lambda$, con $\lambda=0$ como logaritmo y $\lambda$ elegido por máxima verosimilitud. La fuerza de la estacionalidad se mide sobre la descomposición STL \parencite{cleveland1990} como $F_s=\max\{0,\,1-\mathrm{Var}(R_t)/\mathrm{Var}(S_t+R_t)\}$ \parencite{wang2006,hyndman2021}. Con $z_t=\log y_t$, efectos fijos mensuales $D_{mt}$ y una variable de intervención $I_t$, el modelo de regresión con errores ARMA es
 \begin{equation}
 \phi(B)\Big(z_t-\mu-\sum_{m=2}^{12}\gamma_m D_{mt}-\omega I_t\Big)=\theta(B)\,a_t,\qquad a_t\sim\mathrm{RB}(0,\sigma^2),
 \end{equation}
-donde $\phi(B)$ y $\theta(B)$ son polinomios en el operador de rezago $B$ \parencite{box2008,cryer2008}. Con $\lambda=0$, $\exp(\omega)-1$ es el cambio porcentual asociado a la intervención. Si el efecto se disipa gradualmente, se usa la función de transferencia $\omega I_t/(1-\delta B)$ \parencite{boxtiao1975}. Las pruebas de Dickey-Fuller aumentada \parencite{dickey1979} y de \textcite{phillips1988} contrastan $H_0$: raíz unitaria, con valores críticos de \textcite{mackinnon1994}; la prueba KPSS contrasta $H_0$: estacionariedad \parencite{kwiatkowski1992}. La fuerza de la estacionalidad se mide con la descomposición STL \parencite{cleveland1990,wang2006,hyndman2021}. Si un polinomio MA tiene una raíz unitaria que cancela una diferencia, la serie está sobrediferenciada \parencite{cryer2008}. Los parámetros se estiman por máxima verosimilitud; entre modelos se usa $\mathrm{AICc}=\mathrm{AIC}+2k(k+1)/(n-k-1)$ \parencite{hurvich1989} y, a menos de dos unidades, se prefiere el más simple \parencite{burnham2002}. La identificación por subconjuntos de rezagos sigue a \textcite{hannan1982}.
+donde $\phi(B)$ y $\theta(B)$ son polinomios en el operador de rezago $B$ \parencite{box2008,cryer2008}. Con $\lambda=0$, $\exp(\omega)-1$ es el cambio porcentual asociado a la intervención. Las pruebas de Dickey-Fuller aumentada \parencite{dickey1979} y de \textcite{phillips1988} contrastan $H_0$: raíz unitaria, con valores críticos de \textcite{mackinnon1994}; la prueba KPSS contrasta $H_0$: estacionariedad \parencite{kwiatkowski1992}. Si un polinomio MA tiene una raíz unitaria que cancela una diferencia, la serie está sobrediferenciada \parencite{cryer2008}. Los parámetros se estiman por máxima verosimilitud con errores estándar robustos de cuasi máxima verosimilitud; entre modelos se usa $\mathrm{AICc}=\mathrm{AIC}+2k(k+1)/(n-k-1)$ \parencite{hurvich1989} y, a menos de dos unidades, se prefiere el más simple \parencite{burnham2002}. La identificación por subconjuntos de rezagos sigue a \textcite{hannan1982}.
 
-Los residuos deben ser ruido blanco. La prueba de \textcite{ljung1978} usa $Q=n(n+2)\sum_{k=1}^{h}\hat\rho_k^2/(n-k)\sim\chi^2_{h-p-q}$; se complementa con la prueba de rachas \parencite{wald1940}. La normalidad se contrasta con \textcite{jarque1987} y \textcite{shapiro1965}, y la homocedasticidad con la F de \textcite{harvey1989}, la carta CUSUMSQ \parencite{brown1975} y la prueba ARCH \parencite{engle1982}. Los meses atípicos aditivos se tratan con variables indicadoras \parencite{chen1993}. Los intervalos de pronóstico por bootstrap remuestrean los residuos para simular trayectorias futuras sin suponer normalidad \parencite{hyndman2021}. Las referencias de comparación son el ingenuo estacional y el suavizamiento de Holt-Winters \parencite{holt2004,winters1960,gardner1985}; la igualdad de precisión se contrasta con la prueba de \textcite{diebold1995} con la corrección de \textcite{harvey1997}, sobre errores de una validación con origen móvil \parencite{hyndman2021}.
-
-\subsection{Concentración, redes y agrupamiento}
-La desigualdad del valor se mide con la curva de \textcite{lorenz1905} y el índice de Gini, con intervalo por bootstrap \parencite{efron1993}, y la concentración con el índice de Herfindahl-Hirschman, $\mathrm{HHI}=\sum_j s_j^2$ con las participaciones en porcentaje; un valor mayor que 1.800 se califica como altamente concentrado \parencite{doj2023}. En la red bipartita director-entidad, Louvain \parencite{blondel2008} busca comunidades y la partición se evalúa con la modularidad bipartita de \textcite{barber2007},
-\begin{equation}
-Q_B=\frac{1}{m}\sum_{i\in\mathcal D}\sum_{j\in\mathcal E}\left(A_{ij}-\frac{k_i d_j}{m}\right)\mathbb 1(g_i=g_j),
-\end{equation}
-que se compara con redes aleatorias con los mismos grados \parencite{guimera2004}. Los agrupamientos por k-medias y jerárquico aglomerativo \parencite[cap.~12]{james2021}, con distancia $1-J$ de \textcite{jaccard1912} entre conjuntos de clientes, se evalúan con el coeficiente de silueta \parencite{rousseeuw1987,kaufman1990}.
+Los residuos deben ser ruido blanco. La prueba de \textcite{ljung1978} usa $Q=n(n+2)\sum_{k=1}^{h}\hat\rho_k^2/(n-k)\sim\chi^2_{h-p-q}$; se complementa con la prueba de rachas \parencite{wald1940}. La normalidad se contrasta con \textcite{jarque1987} y \textcite{shapiro1965}, y la homocedasticidad con la F de \textcite{harvey1989}, la carta CUSUMSQ \parencite{brown1975} y la prueba ARCH \parencite{engle1982}. Los meses atípicos aditivos ($|$residuo$|>3$ desviaciones) se tratan con variables indicadoras \parencite{chen1993}. Las referencias de comparación del pronóstico son el ingenuo estacional y el suavizamiento de Holt-Winters \parencite{holt2004,winters1960,gardner1985}; la igualdad de precisión se contrasta con la prueba de \textcite{diebold1995} con la corrección de \textcite{harvey1997}, sobre errores de una validación con origen móvil \parencite{hyndman2021}.
 
 % =============================================================================
-% 8. APLICACIÓN
+% 6. APLICACIÓN
 % =============================================================================
 \section{Aplicación}
-\subsection{Datos y fuente}
-Los datos provienen de los sistemas de información de la Universidad Nacional de Colombia. Hermes se exportó con corte al \cifra{corte} y Quipu el 11 de marzo de 2026:
+\subsection{Datos e integración (M0)}\label{sec:m0}
+\paragraph{Fuentes.} Los datos provienen de los sistemas de información de la Universidad Nacional de Colombia. Hermes se exportó con corte al \cifra{corte} y Quipu el 3 de noviembre de 2026, un día antes:
 \begin{itemize}
 \item Hermes Extensión, reporte de proyectos a nivel nacional: una fila por proyecto con modalidad, estado, fechas, valor, director, entidad contratante y unidad.
 \item Quipu (Sistema de Gestión Financiera), un archivo por sede, sin el de Tumaco: una fila por proyecto y fuente de financiación.
-\item RUP en Hermes: contratos certificables con su clasificación UNSPSC.
 \item Consolidado de alertas de Hermes: eventos de alerta durante la ejecución.
 \item IPC del DANE, serie de empalme con base diciembre de 2018 = 100 \parencite{dane_ipc}.
 \end{itemize}
-De los \cifra{n_hermes} proyectos de Hermes, \cifra{n_establecidos} están establecidos, \cifra{n_formulacion} en formulación y \cifra{n_no_vigentes} ya no están vigentes. Quipu aporta \cifra{n_quipu} proyectos y \cifra{n_ambos} están en ambos sistemas. Los directores aparecen con un código asignado por número de proyectos (D0001 es el de más proyectos); el código no permite identificar a la persona y la correspondencia con los nombres es confidencial.
+De los \cifra{n_hermes} proyectos de Hermes, \cifra{n_establecidos} están establecidos, \cifra{n_formulacion} en formulación y \cifra{n_no_vigentes} ya no están vigentes. Quipu aporta \cifra{n_quipu} proyectos y \cifra{n_ambos} están en ambos sistemas. Los directores aparecen con un código asignado por número de proyectos (D0001 es el de más proyectos); el código no permite identificar a la persona y la correspondencia con los nombres no se escribe en ninguna salida.
 
-\subsection{Diccionario de variables}
-\tabla{diccionario}
+\paragraph{Calidad del cruce y del evento.} El \cifra{cobertura_quipu} de los proyectos de extensión de Quipu encuentra su pareja en Hermes, y la concordancia del estado liquidado entre los sistemas es sustancial: kappa de \cifra{kappa} (tabla~\ref{tab:calidad}). En las sedes pequeñas la cobertura varía entre \cifra{cobertura_pequenas}, de modo que sus resultados son menos confiables. La misma tabla dimensiona la discrepancia del evento: de los \cifra{m1_censurados} proyectos sin liquidar en Hermes, \cifra{ev_cen_liq} (\cifra{ev_cen_liq_pct}) ya figuraban LIQUIDADOS en Quipu, y \cifra{ev_liq_act} liquidados en Hermes seguían ACTIVOS en Quipu. Como las dos exportaciones distan un solo día, la discrepancia no se explica por desfase entre descargas: es una diferencia real de registro. La Dirección Nacional de Extensión ya la había identificado en 2022, cuando pidió cargar en Hermes el acta de liquidación de los proyectos que figuraban liquidados en Quipu \parencite{dneipi2022}; es probable, por tanto, que una parte de los censurados esté liquidada y solo falte su registro en Hermes. Como Quipu no registra la fecha del cierre, el análisis usa el registro de Hermes y esta discrepancia queda como limitación: si esos proyectos ya estaban liquidados, el tiempo hasta la liquidación está sobreestimado para ellos.
 
-\subsection{Análisis descriptivo}
-La tabla~\ref{tab:poblacion} muestra cómo se construyó la población y la tabla~\ref{tab:frecuencias} su composición. Predominan la educación continua y los servicios académicos, y Bogotá concentra la mayoría de los proyectos. La mediana entre los liquidados es de \cifra{m3_mediana_liq} días, pero esa cifra ignora a los \cifra{m3_censurados} proyectos que siguen sin liquidar, que son justamente los más demorados; la tabla~\ref{tab:censurados} muestra que se concentran en los últimos años de fin, como se espera, pero también que hay censurados desde 2018. Las variables cuantitativas son muy asimétricas (tabla~\ref{tab:numericas} y figura~\ref{fig:m0_valor}): el valor se analiza en logaritmos o por cuartiles. El plazo registrado se superpone solo en parte con la modalidad (tabla~\ref{tab:modalidad_plazo}), por lo que ambas pueden entrar juntas en los modelos. Hay \cifra{sin_valor} proyectos sin valor registrado, sobre todo de educación continua (\cifra{sin_valor_ec}) y extensión solidaria (\cifra{sin_valor_es}) (tabla~\ref{tab:valor_faltante}).
+\tabla{calidad}
+
+\paragraph{Población y exclusiones.} La tabla~\ref{tab:poblacion} muestra cómo se construyó la población de la Parte I. Los \cifra{m1_excluidos} proyectos excluidos por tener fecha de liquidación anterior al fin de la ejecución se concentran en Bogotá (\cifra{excl_bogota}), Medellín (\cifra{excl_medellin}) y Palmira (\cifra{excl_palmira}). Además, el \cifra{inm_palmira} de las liquidaciones de Palmira se registró entre 0 y 7 días después del fin, frente al \cifra{inm_total} en el total: una liquidación casi inmediata y una fecha anterior al fin sugieren que en esa sede la fecha se registra a posteriori, de modo que parte de su buen desempeño en M1 y M2 puede ser una práctica de registro y no una gestión más rápida. Los censurados se concentran en los últimos años, como se espera de proyectos dentro de su plazo (el \cifra{cen_ult2} terminó en 2025 o 2026), pero hay censurados desde 2018.
 
 \tabla{poblacion}
-\tabla{frecuencias}
-\tabla{censurados}
+
+\paragraph{Diccionario y descriptivo.} La tabla~\ref{tab:diccionario} define las variables. Las cuantitativas son muy asimétricas (tabla~\ref{tab:numericas} y figura~\ref{fig:m0_valor}): el valor se analiza en logaritmos o por cuartiles en SMMLV. La mediana entre los liquidados es de \cifra{m1_mediana_liq} días, pero esa cifra ignora a los \cifra{m1_censurados} proyectos sin liquidar, que son justamente los más demorados. El plazo registrado se superpone solo en parte con la modalidad (el \cifra{ec_60dias} de la educación continua tiene plazo de 60 días), por lo que ambas pueden entrar juntas en los modelos. Hay \cifra{sin_valor} proyectos sin valor registrado, sobre todo de educación continua (\cifra{sin_valor_ec}) y extensión solidaria (\cifra{sin_valor_es}).
+
+\tabla{diccionario}
 \tabla{numericas}
 \figura{m0_valor}
-\tabla{modalidad_plazo}
-\tabla{valor_faltante}
 
-\subsection{Calidad de los datos e integración (M0)}\label{sec:m0}
-El \cifra{cobertura_quipu} de los proyectos de extensión de Quipu encuentra su pareja en Hermes (tabla~\ref{tab:cobertura}). La cobertura es alta en las sedes grandes, pero en las sedes pequeñas varía entre \cifra{cobertura_pequenas}, de modo que sus resultados son menos confiables. La concordancia del estado liquidado entre los sistemas es sustancial: kappa de \cifra{kappa} (tabla~\ref{tab:concordancia}).
+\subsection{Parte I. El cierre de los proyectos}
+\subsubsection{Tiempo hasta la liquidación (M1)}\label{sec:m1}
+\paragraph{Para qué.} Responde el objetivo 1: ¿cuánto tardan los proyectos en liquidarse después de terminar su ejecución y qué características se asocian con la demora?
 
-\paragraph{El evento según Quipu.}\label{sec:evento}
-De los \cifra{m3_censurados} proyectos sin liquidar en Hermes, \cifra{ev_cen_liq} (\cifra{ev_cen_liq_pct}) ya figuraban LIQUIDADOS en Quipu en marzo de 2026 (tabla~\ref{tab:evento_quipu}); en sentido contrario, \cifra{ev_liq_act} liquidados en Hermes siguen ACTIVOS en Quipu, pero \cifra{ev_desfase} de ellos se liquidaron en Hermes después de la exportación de Quipu, así que esa diferencia se explica por el desfase entre las dos descargas. El primer desfase ya lo había identificado la Dirección Nacional de Extensión en 2022, cuando pidió cargar en Hermes el acta de liquidación de los proyectos en ejecución que figuraban liquidados en Quipu \parencite{dneipi2022}; es probable, por tanto, que una parte de estos proyectos esté liquidada y solo falte su registro en Hermes. Como Quipu no registra la fecha del cierre financiero, no se puede reconstruir cuándo se liquidaron los primeros; el análisis usa el registro de Hermes, que es la base principal, y esta discrepancia queda como limitación: si esos proyectos ya estaban liquidados, el tiempo hasta la liquidación está sobreestimado para ellos.
+\paragraph{Cómo.} Se estima la curva de Kaplan-Meier con la mediana y la proporción liquidada a 6, 12 y 24 meses; la proporción liquidada a tiempo entre proyectos cuyo plazo ya venció (sin censura, IC de Wilson); la prueba log-rank simple y estratificada por modalidad; y un modelo multivariable AFT con razones de tiempo e IC robustos por director.
 
-\paragraph{Exclusiones y registro inmediato.} Los \cifra{m3_excluidos} proyectos excluidos por tener fecha de liquidación anterior al fin de la ejecución se concentran en Bogotá (\cifra{excl_bogota}), Medellín (\cifra{excl_medellin}) y Palmira (\cifra{excl_palmira}) (tabla~\ref{tab:excluidos}). Además, el \cifra{inm_palmira} de las liquidaciones de Palmira se registró entre 0 y 7 días después del fin, frente al \cifra{inm_total} en el total (tabla~\ref{tab:inmediatas}). Una liquidación casi inmediata y una fecha de liquidación anterior al fin sugieren que en Palmira la fecha se registra a posteriori o se toma la del acta y no la del cierre efectivo; parte del buen desempeño de esa sede en M3 y M4 puede ser una práctica de registro y no una gestión más rápida.
+\paragraph{Resultado.} La mediana de Kaplan-Meier es de \cifra{m1_mediana} días (IC 95~\%: \cifra{m1_mediana_ic}): a los 12 meses se había liquidado el \cifra{m1_liq_12m} de los proyectos y a los 24 meses el \cifra{m1_liq_24m} (tabla~\ref{tab:km}, figura~\ref{fig:m1_km}). La diferencia con la mediana de los liquidados (\cifra{m1_mediana_liq} días) muestra el sesgo de ignorar la censura. Entre los \cifra{n_plazo} proyectos cuyo plazo ya venció, solo \cifra{n_a_tiempo}, el \cifra{cumplimiento} (IC 95~\%: \cifra{cumplimiento_ic}), se liquidó a tiempo. Las curvas de educación continua y otras modalidades se cruzan (figura~\ref{fig:m1_km}), así que la mediana resume mal esa comparación y se leen las proporciones a 12 y 24 meses de la misma tabla. Las diferencias por sede, valor y origen se mantienen en la log-rank estratificada por modalidad (tabla~\ref{tab:logrank}): no se explican por la mezcla de modalidades. En el caso del origen de la propuesta, la prueba sin estratificar da \cifra{lr_origen_p} y la estratificada \cifra{lr_origen_pe}.
 
-\paragraph{Auditoría.} Para estimar la tasa real de inconsistencia se diseñó una muestra estratificada por sede con asignación de Neyman, margen de error de 5 puntos y 95~\% de confianza: \cifra{auditoria} expedientes (tabla~\ref{tab:auditoria}). El procedimiento es: (1) seleccionar al azar los expedientes de cada sede con la semilla del análisis; (2) revisar en el expediente físico o digital el estado y la fecha reales de liquidación; (3) registrar si coinciden con Hermes y con Quipu; (4) estimar la proporción de inconsistencia con el estimador estratificado $\hat p_{st}=\sum_h (N_h/N)\hat p_h$. Los resultados se registrarán en la tabla~\ref{tab:registro_auditoria} cuando se haga la revisión.
-
-\tabla{cobertura}
-\tabla{concordancia}
-\tabla{evento_quipu}
-\tabla{excluidos}
-\tabla{inmediatas}
-\tabla{auditoria}
-
-\begin{table}[htbp]\centering\footnotesize
-\caption{Registro de la auditoría de expedientes (por diligenciar)}\label{tab:registro_auditoria}
-\begin{tabular}{lcccc}
-\toprule
-\textbf{Sede} & \textbf{Revisados} & \textbf{Coinciden con Hermes} & \textbf{Coinciden con Quipu} & \textbf{Inconsistencia (\%)}\\
-\midrule
-Bogotá & & & & \\ Medellín & & & & \\ Manizales & & & & \\ Otras sedes & & & & \\
-\midrule
-Total (estimador estratificado) & & & & \\
-\bottomrule
-\end{tabular}
-\par\footnotesize\textit{Nota.} \pend{RESULTADO PENDIENTE: revisión de los \cifra{auditoria} expedientes por el autor}.
-\end{table}
-
-\subsection{Contexto: portafolio, clientes y redes (M1 y M2)}\label{sec:contexto}
-El valor de los proyectos difiere entre tipos de servicio. Como los residuos no son normales y las varianzas difieren (Levene, \cifra{levene_p}), la decisión se toma con el ANOVA de Welch (\cifra{welch_p}); Kruskal-Wallis (\cifra{kw_p}) y la prueba de Wald con errores robustos por director (\cifra{wald_p}) llevan a la misma conclusión (tabla~\ref{tab:anova}). El tipo de servicio explica el \cifra{eta2_pct} de la variación del logaritmo del valor ($\eta^2=\cifra{eta2}$) y \cifra{gh_sig} de los \cifra{gh_total} pares de tipos difieren en las comparaciones de Games-Howell. Es un análisis observacional: describe diferencias de valor, no efectos del tipo de servicio. Esta heterogeneidad justifica que el valor entre como variable de ajuste en M3, M4 y M5.
-
-El valor está muy concentrado: el índice de Gini entre entidades contratantes es \cifra{gini_entidades} (IC 95~\%: \cifra{gini_entidades_ic}) y las diez mayores entidades suman el \cifra{top10_entidades} del valor (tabla~\ref{tab:concentracion}); aun así, el HHI (\cifra{hhi_entidades}) queda lejos del umbral de concentración alta, porque hay muchas entidades pequeñas. En la red director-entidad, la partición de Louvain tiene una modularidad bipartita $Q_B=\cifra{qb_obs}$, mayor que la de redes aleatorias con los mismos grados (media y desviación: \cifra{qb_nulo}); cada comunidad tiene una facultad predominante, aunque reúne directores de varias unidades (tabla~\ref{tab:comunidades_m2}). Los agrupamientos de facultades no muestran estructura de grupos: k-medias separa solo una facultad atípica (silueta \cifra{km_sil}) y el agrupamiento jerárquico por clientes compartidos tiene silueta de \cifra{jer_sil}, porque las facultades comparten muy pocos clientes (Jaccard medio de \cifra{jaccard}). El detalle está en el anexo~\ref{sec:anexo_m1m2}.
-
-\tabla{anova}
-\tabla{concentracion}
-
-\subsection{Tiempo hasta la liquidación (M3)}\label{sec:m3}
-\paragraph{Pregunta y método.} ¿Cuánto tardan los proyectos en liquidarse y qué características se asocian con la demora? Se estima la curva de Kaplan-Meier, se comparan grupos con la prueba log-rank y el RMST, y se ajusta un modelo multivariable.
-
-\paragraph{Resultado.} La mediana de Kaplan-Meier es de \cifra{m3_mediana} días (IC 95~\%: \cifra{m3_mediana_ic}): a los 12 meses se había liquidado el \cifra{m3_liq_12m} de los proyectos y a los 24 meses el \cifra{m3_liq_24m} (tabla~\ref{tab:curvas}, figura~\ref{fig:m3_total}). La diferencia con la mediana de los liquidados (\cifra{m3_mediana_liq} días) muestra el sesgo de ignorar la censura. Entre los \cifra{n_plazo} proyectos cuyo plazo ya venció, solo \cifra{n_a_tiempo}, el \cifra{cumplimiento} (IC 95~\%: \cifra{cumplimiento_ic}), se liquidó a tiempo (tabla~\ref{tab:plazo}); esa proporción no tiene censura porque todos tuvieron el plazo completo. La tabla~\ref{tab:semaforo} traduce el tiempo a las categorías de la Matriz.
-
-\tabla{curvas}
-\figura{m3_total}
-\tabla{plazo}
-\tabla{semaforo}
-
-\paragraph{Comparación de grupos.} Algunas curvas se cruzan, por ejemplo las de educación continua y otras modalidades (figuras~\ref{fig:m3_modalidad} y \ref{fig:m3_sede}), así que la mediana resume mal las diferencias. A 24 meses, los servicios académicos pasan en promedio \cifra{rmst_sa_24} días más sin liquidar que la educación continua (IC 95~\%: \cifra{rmst_sa_24_ic}), y los proyectos con plazo de 60 días, \cifra{rmst_60_24} días frente a los de seis meses (IC 95~\%: \cifra{rmst_60_24_ic}) (tabla~\ref{tab:rmst}). Las diferencias entre sedes, valor y origen se mantienen en la log-rank estratificada por modalidad (tabla~\ref{tab:logrank}), es decir, no se explican por la mezcla de modalidades.
-
-\figura{m3_modalidad}
-\figura{m3_sede}
-\tabla{rmst}
+\tabla{km}
+\figura{m1_km}
 \tabla{logrank}
 
-\paragraph{Modelo multivariable y supuestos.} El modelo de Cox no cumple el supuesto de riesgos proporcionales en \cifra{ph_no_cumplen} de \cifra{ph_total} variables (tabla~\ref{tab:supuestos_m3}), por lo que se usa un modelo AFT, que no lo requiere. La distribución log-logística tiene el menor AIC y la pendiente de los residuos de Cox-Snell es \cifra{aft_cox_snell}, cercana a 1 (figura~\ref{fig:m3_coxsnell}); el gráfico de $\log[(1-\hat S)/\hat S]$ frente a $\log t$ es aproximadamente lineal y paralelo entre plazos, y las curvas log-logísticas siguen a Kaplan-Meier (figura~\ref{fig:m3_loglog}). El modelo incluye la modalidad y el plazo registrado, cuya superposición es parcial (tabla~\ref{tab:modalidad_plazo}).
+\paragraph{Supuestos.} El modelo de Cox, ajustado solo para la verificación, no cumple el supuesto de riesgos proporcionales en \cifra{ph_no_cumplen} de \cifra{ph_total} variables (tabla~\ref{tab:supuestos_m1}): el efecto de esos factores cambia a lo largo del tiempo, algo esperable cuando los plazos son distintos (60 o 180 días) y las curvas se cruzan. Por eso se usa un modelo AFT, que no lo requiere. La distribución log-logística tiene el menor AIC y la pendiente de los residuos de Cox-Snell es \cifra{aft_cox_snell}, cercana a 1 (figura~\ref{fig:m1_coxsnell}). El diagnóstico del log-odds de $\hat S$ es casi lineal por grupo de plazo ($R^2$ mínimo de \cifra{ll_plazo_r2min}, pendientes entre \cifra{ll_plazo_pend}); por modalidad la linealidad se mantiene ($R^2$ mínimo de \cifra{ll_mod_r2min}) pero las pendientes difieren más (entre \cifra{ll_mod_pend}), así que el supuesto de paralelismo se sostiene solo de forma aproximada para la modalidad y sus razones de tiempo se leen como efectos promedio. El modelo incluye la modalidad y el plazo registrado, cuya superposición es parcial; esa colinealidad parcial amplía los intervalos de ambas pero no impide estimarlas.
 
-\tabla{supuestos_m3}
-\figura{m3_coxsnell}
-\figura{m3_loglog}
+\tabla{supuestos_m1}
+\figura{m1_coxsnell}
 
-\paragraph{Factores.} La tabla~\ref{tab:aft} y la figura~\ref{fig:m3_bosque} muestran las razones de tiempo con dos intervalos: el del modelo y uno robusto por director, que reconoce que los proyectos de un mismo director no son independientes. El valor es el factor más consistente: el cuartil de mayor valor tarda \cifra{rt_q4} veces lo que el de menor valor (IC 95~\% robusto: \cifra{rt_q4_icr}). Los proyectos con plazo de 60 días tardan \cifra{rt_plazo60} veces lo de los de seis meses (\cifra{rt_plazo60_icr}), y las propuestas por iniciativa de la UAB o facultad, \cifra{rt_uab} veces lo de las invitaciones directas (\cifra{rt_uab_icr}). La diferencia de los servicios académicos (\cifra{rt_sa}; IC del modelo \cifra{rt_sa_ic}) deja de ser significativa con el intervalo robusto (\cifra{rt_sa_icr}): el efecto aparente de la modalidad depende en buena parte de unos pocos directores. Palmira tarda \cifra{rt_palmira} veces lo de Bogotá (\cifra{rt_palmira_icr}), un resultado que debe leerse con la advertencia sobre su registro (sección~\ref{sec:m0}). Son asociaciones: el valor puede reflejar complejidad contractual, número de entregables o exigencias de la entidad, que el modelo no observa. El índice C del modelo es \cifra{m3_C}, una capacidad discriminante modesta: el tipo de proyecto explica solo una parte de la demora.
+\paragraph{Resultado del modelo.} La tabla~\ref{tab:aft} y la figura~\ref{fig:m1_bosque} muestran las razones de tiempo con dos intervalos: el del modelo y uno robusto por director. Las conclusiones se apoyan en los intervalos robustos, no en los p-valores de la log-rank, porque reconocen que los proyectos de un mismo director no son independientes. El valor es el factor más consistente: el cuartil de mayor valor tarda \cifra{rt_q4} veces lo que el de menor valor (IC 95~\% robusto: \cifra{rt_q4_icr}). Los proyectos con plazo de 60 días tardan \cifra{rt_plazo60} veces lo de los de seis meses (\cifra{rt_plazo60_icr}), y las propuestas por iniciativa de la UAB o facultad, \cifra{rt_uab} veces lo de las invitaciones directas (\cifra{rt_uab_icr}). La diferencia de los servicios académicos (\cifra{rt_sa}; IC del modelo \cifra{rt_sa_ic}) deja de ser significativa con el intervalo robusto (\cifra{rt_sa_icr}): el efecto aparente de la modalidad depende en buena parte de unos pocos directores. Palmira tarda \cifra{rt_palmira} veces lo de Bogotá (\cifra{rt_palmira_icr}), un resultado que debe leerse con la advertencia sobre su registro (sección~\ref{sec:m0}). El índice C del modelo es \cifra{m1_C}, una capacidad discriminante modesta.
 
 \tabla{aft}
-\figura{m3_bosque}
+\figura{m1_bosque}
 
-\paragraph{Sensibilidad al valor faltante.} Los proyectos sin valor registrado se liquidan más rápido (razón de tiempo \cifra{rt_sindato}, IC robusto \cifra{rt_sindato_icr}); al excluirlos, las razones de tiempo de los demás factores conservan su dirección (tabla~\ref{tab:sens_valor}), aunque la duración de la ejecución gana importancia. La categoría «Sin dato» se mantiene para no perder la mayor parte de la educación continua de bajo valor.
+\paragraph{Qué dice.} El incumplimiento del plazo es la regla, no la excepción de unos pocos actores, y los proyectos de mayor valor —los que más pesan en el valor pendiente— son los que más tardan. Son asociaciones: el valor puede reflejar complejidad contractual, número de entregables o exigencias de la entidad, que el modelo no observa. En la sensibilidad sin los \cifra{sin_valor} proyectos sin valor registrado (que se liquidan más rápido: razón de tiempo \cifra{rt_sindato}, IC robusto \cifra{rt_sindato_icr}), las razones de tiempo conservan su dirección. La limitación principal es el evento: los \cifra{ev_cen_liq} censurados que Quipu ya mostraba liquidados pueden alargar las estimaciones.
 
-\tabla{sens_valor}
+\subsubsection{Actores (M2)}\label{sec:m2}
+\paragraph{Para qué.} Responde el objetivo 2: ¿qué sedes y facultades liquidan a tiempo más o menos de lo esperado, dado el tipo de proyectos que manejan?
 
-\paragraph{Limitación.} El evento es el registro en Hermes; los \cifra{ev_cen_liq} censurados que Quipu ya mostraba liquidados pueden alargar las estimaciones.
+\paragraph{Cómo.} Una regresión logística con modalidad, valor, duración, año de fin y plazo —sin ningún actor— da la probabilidad esperada de cada proyecto (estandarización indirecta). Para cada actor se compara lo observado con lo esperado (O/E) con colas exactas Poisson-binomial, se estima la sobredispersión $\phi$ y se clasifica con límites ampliados por $\phi$ en el gráfico de embudo.
 
-\subsection{Indicadores por actor ajustados por tipo de proyecto (M4)}\label{sec:m4}
-\paragraph{Pregunta y método.} ¿Qué actores liquidan a tiempo más o menos de lo esperado por su tipo de proyectos? Una regresión logística con modalidad, valor, duración, año de fin y plazo, sin ningún actor, da la probabilidad esperada de cada proyecto. Su AUC es \cifra{m4_auc} y la prueba de Hosmer-Lemeshow no rechaza el ajuste (\cifra{m4_hl_p}); la diferencia máxima entre lo observado y lo esperado por decil es de \cifra{m4_dif_decil} puntos (tabla~\ref{tab:ajuste_m4}).
+\paragraph{Supuestos.} El modelo de ajuste discrimina poco (AUC \cifra{m2_auc}), como se espera de un indicador con cumplimiento global bajo, pero calibra bien: Hosmer-Lemeshow no rechaza (\cifra{m2_hl_p}) y la diferencia máxima por decil es de \cifra{m2_dif_decil} puntos; el VIF máximo es \cifra{m2_vif} y hay \cifra{m2_epp} eventos por parámetro (tabla~\ref{tab:ajuste_m2}). El modelo solo aporta probabilidades esperadas; la dependencia entre proyectos de un mismo director queda recogida en $\phi$.
 
-\paragraph{Resultado.} Los actores difieren entre sí mucho más de lo que permite el azar: la sobredispersión es $\hat\phi=\cifra{phi_sede}$ entre sedes, \cifra{phi_facultad} entre facultades y \cifra{phi_director} entre directores (tabla~\ref{tab:resumen_m4}). Por eso las conclusiones se basan en los límites ampliados por $\hat\phi$, que separan los casos extremos de la variación habitual entre actores. Sin esa corrección, \cifra{fuera_azar_sede} de las \cifra{eval_sede} sedes quedarían fuera de lo esperado; con ella, solo \cifra{fuera_sede}: Palmira, \cifra{palmira_clase}, con O/E de \cifra{palmira_oe} (tabla~\ref{tab:sedes_m4}, figura~\ref{fig:m4_sede}). Bogotá, con O/E de \cifra{bogota_oe}, queda dentro de lo esperado al reconocer la sobredispersión. Entre las facultades, \cifra{fuera_facultad} de \cifra{eval_facultad} siguen fuera de lo esperado (tabla~\ref{tab:facultades_m4}, figura~\ref{fig:m4_facultad}), y entre los directores, \cifra{fuera_director} de \cifra{eval_director} (tabla~\ref{tab:directores_m4}). Ninguna entidad contratante se aparta de lo esperado. En los gráficos, cada actor se ubica en la posición que deja su misma cola exacta Poisson-binomial, de modo que queda fuera de una línea si y solo si la prueba exacta lo clasifica fuera.
+\tabla{ajuste_m2}
 
-\paragraph{Interpretación y limitación.} La clasificación sirve para priorizar la revisión de procesos, no para calificar a las personas: la sobredispersión indica diferencias reales de gestión o de contexto que el modelo no mide. El resultado de Palmira debe contrastarse con su práctica de registro (sección~\ref{sec:m0}).
+\paragraph{Resultado.} Los actores difieren entre sí mucho más de lo que permite el azar: $\hat\phi=\cifra{phi_sede}$ entre sedes y \cifra{phi_facultad} entre facultades. Por eso las conclusiones usan los límites ampliados por $\hat\phi$. Sin esa corrección, \cifra{fuera_azar_sede} de las \cifra{eval_sede} sedes quedarían fuera de lo esperado; con ella, solo \cifra{fuera_sede}: Palmira, \cifra{palmira_clase}, con O/E de \cifra{palmira_oe} (tabla~\ref{tab:actores}, figura~\ref{fig:m2_embudo}). Bogotá, con O/E de \cifra{bogota_oe}, queda dentro de lo esperado. Entre las facultades, \cifra{fuera_facultad} de \cifra{eval_facultad} siguen fuera de lo esperado (tabla~\ref{tab:actores}). Las entidades contratantes se evaluaron igual y ninguna se aparta de lo esperado. En el gráfico, cada actor se ubica en la posición que deja su misma cola exacta, de modo que queda fuera de una línea si y solo si la prueba exacta lo clasifica fuera.
 
-\tabla{ajuste_m4}
-\tabla{resumen_m4}
-\tabla{sedes_m4}
-\figura{m4_sede}
-\tabla{facultades_m4}
-\figura{m4_facultad}
-\tabla{directores_m4}
+\tabla{actores}
+\figura{m2_embudo}
 
-\subsection{Alerta temprana del semáforo (M5)}\label{sec:m5}
-\paragraph{Pregunta y método.} ¿Se puede anticipar, al iniciar un proyecto, en qué categoría de la Matriz se liquidará? Se entrena con los proyectos que terminaron antes de 2023, con la información disponible el 1 de enero de 2023, y se prueba con los que terminaron después. Dentro del entrenamiento, una validación interna (ajuste con lo que terminó antes de 2021 y validación con 2021 y 2022) elige el conjunto de variables (tabla~\ref{tab:seleccion_m5}) y el modelo final (tabla~\ref{tab:eleccion_m5}); la muestra de prueba no interviene en esas decisiones.
+\paragraph{Qué dice.} El incumplimiento es general: casi ningún actor se aparta de lo esperado una vez se reconoce la variación entre actores. La clasificación sirve para priorizar la revisión de procesos, no para calificar personas; el resultado de Palmira debe contrastarse con su práctica de registro (sección~\ref{sec:m0}).
 
-\paragraph{Elección del modelo.} En la validación interna, el modelo con el tipo de proyecto y las variables del contrato tuvo un índice C de \cifra{m5_C_int_eleg}, frente a \cifra{m5_C_int_ref} de la referencia con solo el tipo de proyecto, una diferencia de \cifra{m5_dif_int} cuyo intervalo excluye cero; por eso el modelo final es \cifra{m5_tipo}.
+\subsubsection{Alerta temprana (M3)}\label{sec:m3}
+\paragraph{Para qué.} Responde el objetivo 3: ¿se puede anticipar, al iniciar un proyecto, en qué categoría de la Matriz se liquidará?
 
-\paragraph{Resultado en la prueba.} Evaluado una sola vez en la prueba, el modelo final tiene un índice C de \cifra{m5_C} (IC 95~\%: \cifra{m5_C_ic}), igual al de la referencia (\cifra{m5_C_ref}; diferencia \cifra{m5_dif_prueba}) (tabla~\ref{tab:prueba_m5}): la ventaja de las variables del contrato no se sostuvo en los proyectos posteriores. Es una capacidad limitada de ordenar los proyectos. En los tres momentos del semáforo el AUC es \cifra{m5_auc} y la pendiente de calibración es \cifra{m5_pend} (tabla~\ref{tab:momentos_m5}): el promedio pronosticado se acerca a lo observado, pero a largo plazo las probabilidades individuales son demasiado extremas y deben leerse como un orden de riesgo. La distribución pronosticada de categorías reproduce la observada (tabla~\ref{tab:categorias_m5}, figura~\ref{fig:m5_categorias}).
+\paragraph{Cómo.} Se pronostica el tiempo hasta la liquidación con un modelo AFT y de la curva de cada proyecto salen las probabilidades de las categorías de la Matriz. La partición es temporal: se entrena con los proyectos que terminaron antes de 2023 (con la información disponible el 1 de enero de 2023) y se prueba una sola vez con los que terminaron después. Dentro del entrenamiento, una validación interna (ajuste con fin antes de 2021, validación con 2021-2022) elige las variables y el modelo; la prueba no interviene en esas decisiones.
 
-\paragraph{Fuga de información.} La duración y el valor de Hermes son los vigentes y ya incluyen prórrogas y adiciones posteriores al inicio; Hermes no guarda los originales. Si esa información futura ayudara al modelo, el índice C sería mayor en los proyectos con prórrogas o adiciones. Ocurre lo contrario: \cifra{fuga_con} en los \cifra{fuga_con_n} proyectos con alerta de prórroga o adición frente a \cifra{fuga_sin} en los demás (tabla~\ref{tab:fuga_m5}). No hay evidencia de que la fuga infle el desempeño, aunque no puede descartarse del todo.
+\paragraph{Resultado de la validación interna.} El modelo con el tipo de proyecto y las variables del contrato tuvo un índice C de \cifra{m3a_C_int_eleg}, frente a \cifra{m3a_C_int_ref} de la referencia con solo el tipo de proyecto, una diferencia de \cifra{m3a_dif_int} cuyo intervalo excluye cero; por eso el modelo final es \cifra{m3a_tipo} (tabla~\ref{tab:eleccion_m3}).
 
-\paragraph{Alertas de Hermes.} Agregar el número de alertas registradas durante la ejecución no mejora el pronóstico (diferencia de índice C: \cifra{alertas_dif}; tabla~\ref{tab:alertas_m5}). Esta comparación usa validación cruzada de cinco partes, no temporal, sobre los proyectos terminados desde julio de 2022, así que su índice C no es comparable con el de la prueba.
+\tabla{eleccion_m3}
 
-\tabla{seleccion_m5}
-\tabla{eleccion_m5}
-\tabla{prueba_m5}
-\tabla{momentos_m5}
-\tabla{categorias_m5}
-\figura{m5_categorias}
-\tabla{fuga_m5}
-\tabla{alertas_m5}
+\paragraph{Resultado en la prueba.} Evaluado una sola vez, el modelo final tiene un índice C de \cifra{m3a_C} (IC 95~\%: \cifra{m3a_C_ic}), igual al de la referencia (\cifra{m3a_C_ref}; diferencia \cifra{m3a_dif_prueba}): la ventaja de las variables del contrato no se sostuvo en los proyectos posteriores (tabla~\ref{tab:prueba_m3}). En los tres momentos del semáforo el AUC es \cifra{m3a_auc} y la pendiente de calibración es \cifra{m3a_pend}: el promedio pronosticado se acerca a lo observado, pero a largo plazo las probabilidades individuales son demasiado extremas y deben leerse como un orden de riesgo. La distribución pronosticada de categorías reproduce la observada (figura~\ref{fig:m3_categorias}).
 
-\subsection{Serie de tiempo del valor contratado en ejecución (M6)}\label{sec:m6}
-\paragraph{Pregunta y preparación.} ¿Cómo ha evolucionado el valor mensual contratado en ejecución y cuánto cambió durante el aislamiento de 2020? La serie, en millones de pesos constantes, va de \cifra{m6_periodo} (figura~\ref{fig:m6_serie}). La varianza crece con el nivel (lambda de Box-Cox de máxima verosimilitud: \cifra{m6_lambda}), así que se usa el \cifra{m6_transf}. La fuerza estacional de STL es \cifra{m6_fuerza_est} (tabla~\ref{tab:preparacion_m6}, figura~\ref{fig:m6_descomposicion}).
+\tabla{prueba_m3}
+\figura{m3_categorias}
+
+\paragraph{Qué dice.} Con la información del inicio, el desenlace se anticipa solo en parte (índice C \cifra{m3a_C}): sirve para ordenar el riesgo de los \cifra{vig_total} proyectos vigentes —cuyo pronóstico, condicionado a que no se han liquidado, se entrega como producto—, no para predecir el caso individual. Una posible fuga de información (la duración y el valor de Hermes son los vigentes, no los originales) no infla el desempeño: el índice C es \cifra{fuga_con} en los \cifra{fuga_con_n} proyectos de prueba con alerta de prórroga o adición, frente a \cifra{fuga_sin} en los demás.
+
+\subsection{Parte II. La actividad de extensión}
+\subsubsection{Portafolio, concentración y puente (M4)}\label{sec:m4}
+\paragraph{Para qué.} Responde el objetivo 4: ¿qué servicios se contratan y a qué valor, y cuánto se concentra el valor total y el pendiente de liquidar?
+
+\paragraph{Cómo.} Se describe el portafolio por tipo de servicio; se compara el valor (logaritmo, SMMLV) con un ANOVA de una vía con verificación de supuestos; se mide la concentración con el Gini (IC bootstrap) y la curva de Lorenz; y un cálculo puente, descriptivo y sin modelos, compara la parte del valor total y del valor pendiente que tienen el 10~\% de entidades y de directores de mayor valor.
+
+\paragraph{Resultado del portafolio y el ANOVA.} El tipo de servicio de mayor valor es \cifra{port_top_serv}, con el \cifra{port_top_valor} del valor y el \cifra{port_top_proy} de los proyectos (tabla~\ref{tab:portafolio}). Los residuos no son normales (D'Agostino-Pearson, \cifra{dagostino_p}) y las varianzas difieren (Levene, \cifra{levene_p}), así que la decisión usa el ANOVA de Welch (\cifra{welch_p}); Kruskal-Wallis llega a lo mismo (\cifra{kw_p}) y la prueba de Wald con errores robustos por director confirma que las diferencias no son un artefacto de la dependencia (\cifra{wald_p}) (tabla~\ref{tab:anova}). El tipo de servicio explica el \cifra{eta2_pct} de la variación del logaritmo del valor ($\eta^2=\cifra{eta2}$) y \cifra{gh_sig} de los \cifra{gh_total} pares difieren según Games-Howell. Es un análisis observacional: describe diferencias, no efectos. Esta heterogeneidad justifica que el valor entre como variable de ajuste en M1, M2 y M3.
+
+\tabla{portafolio}
+\tabla{anova}
+
+\paragraph{Resultado de la concentración y el puente.} El Gini del valor entre entidades contratantes es \cifra{gini_entidades} (IC 95~\%: \cifra{gini_entidades_ic}) y entre directores \cifra{gini_directores} (\cifra{gini_directores_ic}) (figura~\ref{fig:m4_lorenz}); el 80~\% del valor lo suman \cifra{n80_entidades} entidades (\cifra{n80_entidades_pct}) y \cifra{n80_directores} directores (\cifra{n80_directores_pct}). El puente (tabla~\ref{tab:puente}) muestra que el valor pendiente de liquidar (\cifra{puente_pendientes} proyectos con plazo vencido, por \cifra{puente_valor_pend} SMMLV) se concentra en los mismos actores de los que depende la actividad: el 10~\% de entidades de mayor valor (\cifra{puente_ent_n}) tiene el \cifra{puente_ent_total} del valor total y el \cifra{puente_ent_pend} del pendiente, y el 10~\% de directores (\cifra{puente_dir_n}), el \cifra{puente_dir_total} y el \cifra{puente_dir_pend}.
+
+\figura{m4_lorenz}
+\tabla{puente}
+
+\paragraph{Qué dice.} La actividad vale mucho y está concentrada; el atraso de liquidación no es marginal sino que recae sobre los clientes y directores principales. Gestionar el cierre con esos pocos actores cubriría la mayor parte del valor pendiente.
+
+\subsubsection{Dependencia de pocos directores (M5)}\label{sec:m5}
+\paragraph{Para qué y cómo.} Responde el objetivo 5: ¿cuánto depende la relación con las entidades contratantes de un grupo pequeño de directores? Se construye la red bipartita director-entidad y se mide la fragilidad: el valor que queda en entidades con al menos un director conocido cuando se retira una fracción de los directores, de mayor a menor valor, frente a retiros al azar.
+
+\paragraph{Resultado.} La red tiene \cifra{red_directores} directores y \cifra{red_entidades} entidades con \cifra{red_aristas} relaciones (densidad \cifra{red_densidad}); el \cifra{red_ent_un_dir} de las entidades ha trabajado con un solo director (tabla~\ref{tab:estructura}). Si se retira el 10~\% de los directores de mayor valor, conserva algún director conocido solo el \cifra{frag10_dir} del valor; con retiros al azar quedaría el \cifra{frag10_azar} (IC 95~\%: \cifra{frag10_azar_ic}) (figura~\ref{fig:m5_fragilidad}).
+
+\tabla{estructura}
+\figura{m5_fragilidad}
+
+\paragraph{Qué dice.} La relación con los clientes es frágil ante la salida de los directores principales: la caída bajo el retiro dirigido queda muy por debajo del intervalo del azar. La gestión del conocimiento de esas relaciones (equipos por entidad en lugar de relaciones personales) reduciría esa dependencia.
+
+\subsubsection{Evolución mensual (M6)}\label{sec:m6}
+\paragraph{Para qué.} Responde el objetivo 6: ¿cómo ha evolucionado el valor mensual contratado en ejecución y cuánto cambió durante el aislamiento de 2020?
+
+\paragraph{Cómo.} La serie, en millones de pesos constantes, va de \cifra{m6_periodo} (figura~\ref{fig:m6_serie}). Se sigue la ruta Box-Jenkins: transformación de Box-Cox, fuerza estacional, pruebas de raíz unitaria, identificación con las funciones de autocorrelación y búsqueda por subconjuntos, estimación con errores robustos, verificación de los supuestos de los residuos, efecto de la intervención en todos los candidatos válidos y validación del pronóstico con el último año y con origen móvil.
 
 \figura{m6_serie}
-\tabla{preparacion_m6}
-\figura{m6_descomposicion}
 
-\paragraph{Identificación.} La ruta tuvo tres pasos (tabla~\ref{tab:identificacion_m6}). Como la fuerza estacional supera 0,64, se aplicó primero la diferencia estacional, pero su MA estacional la cancelaba: es una estacionalidad determinística, que se modela con un efecto fijo por mes. Sin esos efectos, ADF no rechazó la raíz unitaria al 1~\% y se probó una diferencia regular, pero el MA regular también la cancelaba (sobrediferenciación), así que el modelo final no tiene diferencias (tabla~\ref{tab:raiz_m6}). Las funciones de autocorrelación (figura~\ref{fig:m6_fac}) y la búsqueda por subconjuntos dieron el modelo \cifra{m6_modelo}. Los rezagos 5, 6 y 11 no tienen una interpretación sustantiva propia; se conservan porque, entre los candidatos válidos, ninguno más simple quedó a menos de dos unidades de AICc (tabla~\ref{tab:candidatos_m6}).
+\paragraph{Identificación.} La varianza crece con el nivel ($\lambda$ de Box-Cox de máxima verosimilitud: \cifra{m6_lambda}), así que se usa el \cifra{m6_transf}. Como la fuerza estacional (\cifra{m6_fuerza_est}) supera 0,64, se aplicó primero la diferencia estacional, pero su MA estacional la cancelaba: es una estacionalidad determinística, que se modela con un efecto fijo por mes. Sin esos efectos, ADF no rechazó la raíz unitaria al 1~\% y se probó una diferencia regular, pero el MA regular también la cancelaba (sobrediferenciación), así que el modelo final no tiene diferencias (tabla~\ref{tab:identificacion_m6}). Las funciones de autocorrelación (figura~\ref{fig:m6_fac}) y la búsqueda por subconjuntos dieron el modelo \cifra{m6_modelo}. Los rezagos conservados no tienen una interpretación sustantiva propia; se mantienen porque ningún candidato más simple quedó a menos de dos unidades de AICc.
 
 \tabla{identificacion_m6}
-\tabla{raiz_m6}
 \figura{m6_fac}
 
-\paragraph{Validación de supuestos.} Los residuos no muestran autocorrelación (Ljung-Box a 12 y 24 rezagos: \cifra{m6_lb12} y \cifra{m6_lb24}; rachas: \cifra{m6_rachas}) ni heterocedasticidad (F de Harvey: \cifra{m6_harvey}; CUSUMSQ: \cifra{m6_cusum}; ARCH: \cifra{m6_arch}) (tabla~\ref{tab:diag_m6}, figura~\ref{fig:m6_supuestos}). Jarque-Bera rechaza la normalidad (\cifra{m6_jb}) y Shapiro-Wilk no (\cifra{m6_sw}); la falta de normalidad se debe a un mes atípico (\cifra{m6_ao_meses}): con una variable indicadora para él, ninguna prueba la rechaza (Jarque-Bera \cifra{m6_ao_jb}) y el efecto de la intervención casi no cambia (\cifra{m6_ao_efecto}~\%, \cifra{m6_ao_p}). Los coeficientes se estiman con errores robustos (tabla~\ref{tab:coef_m6}).
+\paragraph{Supuestos.} Los residuos no muestran autocorrelación (Ljung-Box a 12 y 24 rezagos: \cifra{m6_lb12} y \cifra{m6_lb24}; rachas: \cifra{m6_rachas}) ni heterocedasticidad (F de Harvey: \cifra{m6_harvey}; CUSUMSQ: \cifra{m6_cusum}; ARCH: \cifra{m6_arch}) (tabla~\ref{tab:diag_m6}). Jarque-Bera rechaza la normalidad (\cifra{m6_jb}) y Shapiro-Wilk no (\cifra{m6_sw}); la falta de normalidad se debe a un mes atípico (\cifra{m6_ao_meses}): con una variable indicadora para él ninguna prueba la rechaza (Jarque-Bera \cifra{m6_ao_jb}) y el efecto de la intervención casi no cambia (\cifra{m6_ao_efecto}~\%, \cifra{m6_ao_p}). Los coeficientes se estiman con errores robustos (tabla~\ref{tab:coef_m6}).
 
-\tabla{diag_m6}
-\figura{m6_supuestos}
 \tabla{coef_m6}
+\tabla{diag_m6}
 
-\paragraph{Efecto del aislamiento de 2020.} La intervención es un escalón de abril a agosto de 2020, los meses de aislamiento preventivo obligatorio. En el modelo elegido, el valor contratado en ejecución fue \cifra{m6_caida}~\% menor que en un mes comparable (IC 95~\%: \cifra{m6_caida_ic}~\%; \cifra{m6_pandemia_p}), unos \cifra{m6_pandemia_mill} millones de pesos constantes por mes al nivel medio de la serie. Sin embargo, en los \cifra{m6_n_cand} modelos válidos el efecto va de \cifra{m6_cand_rango}~\% y es significativo solo en \cifra{m6_cand_sig} (p de \cifra{m6_cand_p}) (tabla~\ref{tab:candidatos_m6}). Una función de transferencia con decaimiento no mejora al escalón (delta de máxima verosimilitud \cifra{m6_delta}; razón de verosimilitudes \cifra{m6_tf_p}; tabla~\ref{tab:transferencia_m6}). La conclusión es que el aislamiento se asocia con una caída de entre \cifra{m6_cand_caida}~\% del valor contratado en ejecución según el modelo, y que su significancia depende de la especificación; una versión anterior del análisis, con otra especificación, tampoco la encontró significativa.
+\paragraph{Efecto del aislamiento de 2020.} La intervención es un escalón de abril a agosto de 2020. En el modelo elegido, el valor contratado en ejecución fue \cifra{m6_caida}~\% menor que en un mes comparable (IC 95~\%: \cifra{m6_caida_ic}~\%; \cifra{m6_pandemia_p}), unos \cifra{m6_pandemia_mill} millones de pesos constantes por mes al nivel medio de la serie. Sin embargo, en los \cifra{m6_n_cand} modelos válidos el efecto va de \cifra{m6_cand_rango}~\% y es significativo solo en \cifra{m6_cand_sig} (p de \cifra{m6_cand_p}) (tabla~\ref{tab:candidatos_m6}). La conclusión es que el aislamiento se asocia con una caída de entre \cifra{m6_cand_caida}~\% según el modelo y que su significancia no es robusta a la especificación.
 
 \tabla{candidatos_m6}
-\tabla{transferencia_m6}
 
-\paragraph{Validación del pronóstico.} En el año de validación, el modelo tuvo un MAPE de \cifra{m6_mape}, frente a \cifra{m6_mape_ingenuo} del ingenuo estacional y \cifra{m6_mape_hw} de Holt-Winters (tabla~\ref{tab:validacion_m6}): menor error en ese año, pero un solo año no permite afirmar que pronostique mejor. Con origen móvil (24 orígenes entre \cifra{m6_origen_ini} y \cifra{m6_origen_fin}), la prueba de Diebold-Mariano no encuentra diferencia a 1 mes (\cifra{m6_dm_p1}) ni a 6 meses (\cifra{m6_dm_p6}), y sí a 12 meses (\cifra{m6_dm_p12}), con MAPE de \cifra{m6_om_mape12} frente a \cifra{m6_om_hw12} (tabla~\ref{tab:origen_m6}). El modelo es preferible para el horizonte anual.
+\paragraph{Validación y pronóstico.} En el año de validación, el modelo tuvo un MAPE de \cifra{m6_mape}, frente a \cifra{m6_mape_ingenuo} del ingenuo estacional y \cifra{m6_mape_hw} de Holt-Winters; con origen móvil (24 orígenes entre \cifra{m6_origen_ini} y \cifra{m6_origen_fin}), la prueba de Diebold-Mariano no encuentra diferencia a 1 mes (\cifra{m6_dm_p1}) ni a 6 meses (\cifra{m6_dm_p6}), y sí a 12 meses (\cifra{m6_dm_p12}), con MAPE de \cifra{m6_om_mape12} frente a \cifra{m6_om_hw12} (tabla~\ref{tab:validacion_m6}): el modelo es preferible para el horizonte anual. El pronóstico de los próximos 12 meses suma \cifra{m6_pron12} millones de pesos constantes, \cifra{m6_cambio}~\% frente a los últimos 12 meses (\cifra{m6_ult12} millones) (figura~\ref{fig:m6_pronostico}).
 
 \tabla{validacion_m6}
-\tabla{origen_m6}
-
-\paragraph{Pronóstico.} El pronóstico para los próximos 12 meses suma \cifra{m6_pron12} millones de pesos constantes, \cifra{m6_cambio}~\% frente a los últimos 12 meses (\cifra{m6_ult12} millones) (tabla~\ref{tab:pronostico_m6}, figura~\ref{fig:m6_pronostico}). La caída no es un pronóstico de crisis: el modelo no tiene diferencias, así que revierte a su nivel medio, y los últimos 12 meses (media de \cifra{m6_media_ult12} millones por mes) estuvieron por encima del promedio histórico sin pandemia (\cifra{m6_media_sinpand} millones). Además, el borde derecho de la serie es frágil: los meses recientes pueden crecer cuando se registren proyectos que iniciaron antes de formalizarse en Hermes. Con una tendencia lineal (\cifra{m6_tend}~\% anual, \cifra{m6_tend_p}) el pronóstico sube a \cifra{m6_pron_tend} millones, pero el error de validación aumenta (tabla~\ref{tab:sens_m6}). Los intervalos por bootstrap de residuos, que no suponen normalidad, son similares a los del modelo.
-
-\tabla{pronostico_m6}
 \figura{m6_pronostico}
-\tabla{sens_m6}
+
+\paragraph{Qué dice.} La serie tiene una estacionalidad determinística marcada, con máximos al final del año, y revierte a su nivel medio: la caída pronosticada no es una crisis sino el regreso desde un año alto (media de \cifra{m6_media_ult12} millones por mes frente a \cifra{m6_media_sinpand} del promedio histórico sin pandemia). El borde derecho de la serie es frágil: los meses recientes pueden crecer cuando se registren proyectos que iniciaron antes de formalizarse en Hermes.
 
 % =============================================================================
-% 9. CONCLUSIONES
+% 7. CONCLUSIONES
 % =============================================================================
 \section{Conclusiones}
 \begin{enumerate}
-\item \textbf{Integración y calidad.} Hermes y Quipu se pueden integrar con una cobertura del \cifra{cobertura_quipu} y una concordancia de estados sustancial (kappa \cifra{kappa}), pero la cobertura cae a entre \cifra{cobertura_pequenas} en las sedes pequeñas. El \cifra{ev_cen_liq_pct} de los proyectos sin liquidar en Hermes ya figuraba liquidado en Quipu, lo que limita la precisión del evento.
-\item \textbf{Contexto.} El valor de los proyectos difiere entre tipos de servicio ($\eta^2=\cifra{eta2}$) y está muy concentrado entre entidades (Gini \cifra{gini_entidades}); la colaboración se organiza en comunidades de directores y clientes por facultad, sin grupos de facultades por perfil de servicios.
-\item \textbf{Tiempo de liquidación.} La mediana hasta la liquidación es de \cifra{m3_mediana} días y solo el \cifra{cumplimiento} de los proyectos se liquida dentro del plazo registrado: el incumplimiento es la regla. El valor es el factor asociado más consistente (razón de tiempo \cifra{rt_q4} para el cuartil mayor, robusta a la dependencia por director); el efecto de la modalidad no es robusto.
-\item \textbf{Actores.} Al reconocer la sobredispersión ($\hat\phi=\cifra{phi_sede}$ entre sedes), solo Palmira se aparta de lo esperado entre las sedes, posiblemente por su práctica de registro; \cifra{fuera_facultad} facultades y \cifra{fuera_director} directores quedan fuera de lo esperado y merecen revisión de procesos.
-\item \textbf{Alerta temprana.} Con la información del inicio, el pronóstico del semáforo tiene una capacidad limitada (índice C \cifra{m5_C}) y sus probabilidades a largo plazo son demasiado extremas; sirve para ordenar el riesgo, no para predecir con precisión el caso individual. Las alertas de Hermes no lo mejoran.
-\item \textbf{Valor contratado en ejecución.} La serie tiene una estacionalidad determinística marcada, con máximos al final del año. El aislamiento de 2020 se asocia con una caída de entre \cifra{m6_cand_caida}~\% según el modelo, significativa solo en el modelo elegido. El modelo tiene menor error que Holt-Winters a 12 meses en la validación con origen móvil.
+\item \textbf{Tiempo de liquidación.} Sobre una base integrada confiable (cobertura del \cifra{cobertura_quipu}, kappa de \cifra{kappa}), la mediana hasta la liquidación es de \cifra{m1_mediana} días —cerca de año y medio— y solo el \cifra{cumplimiento} de los proyectos se liquida dentro del plazo registrado. El valor es el factor asociado más consistente (razón de tiempo \cifra{rt_q4} para el cuartil mayor, robusta a la dependencia por director); el efecto de la modalidad no es robusto. La precisión del evento está limitada por el registro: el \cifra{ev_cen_liq_pct} de los censurados ya figuraba liquidado en Quipu.
+\item \textbf{Actores.} Al reconocer la sobredispersión ($\hat\phi=\cifra{phi_sede}$ entre sedes), solo Palmira se aparta de lo esperado entre las sedes, posiblemente por su práctica de registro, y \cifra{fuera_facultad} facultades quedan fuera de lo esperado: el incumplimiento es general, no de unos pocos actores.
+\item \textbf{Alerta temprana.} Con la información del inicio, el pronóstico de la categoría de la Matriz tiene una capacidad limitada (índice C de \cifra{m3a_C} en la prueba temporal) y sus probabilidades a largo plazo son demasiado extremas: sirve para ordenar el riesgo de los proyectos vigentes, no para predecir el caso individual.
+\item \textbf{Portafolio y concentración.} El valor difiere entre tipos de servicio ($\eta^2=\cifra{eta2}$) y está concentrado (Gini de \cifra{gini_entidades} entre entidades): el 10~\% de entidades de mayor valor tiene el \cifra{puente_ent_total} del valor total y el \cifra{puente_ent_pend} del valor pendiente de liquidar, así que el atraso recae sobre los actores principales de la actividad.
+\item \textbf{Dependencia.} La relación con las entidades depende de pocos directores: al retirar el 10~\% de mayor valor queda con algún director conocido solo el \cifra{frag10_dir} del valor, frente al \cifra{frag10_azar} esperado por azar.
+\item \textbf{Evolución mensual.} La serie del valor contratado en ejecución tiene estacionalidad determinística con máximos al final del año; el aislamiento de 2020 se asocia con una caída de entre \cifra{m6_cand_caida}~\% cuya significancia depende de la especificación, y el modelo pronostica mejor que las referencias en el horizonte anual.
 \end{enumerate}
 
-\paragraph{Limitaciones.} El evento depende del registro en Hermes y Quipu se exportó ocho meses antes; falta el Quipu de Tumaco; la censura se supone no informativa; la duración y el valor son los vigentes, no los originales; la validación temporal de M5 usa un solo corte; el efecto de la pandemia depende del modelo; y todas las asociaciones son observacionales.
+En conjunto, las dos partes cuentan una sola historia: la extensión genera mucho valor, pero depende de pocos clientes y pocos directores, y sus proyectos tardan en mediana cerca de año y medio en cerrarse. El incumplimiento del plazo es general y no se anticipa bien al inicio, y los proyectos de mayor valor son los que más tardan, de modo que el valor pendiente de liquidar se concentra en los mismos actores de los que depende la actividad. La gestión del cierre, enfocada en esos pocos actores, atendería a la vez el atraso y el riesgo de dependencia.
+
+\paragraph{Limitaciones.} El evento depende del registro en Hermes y una parte de los censurados ya figuraba liquidada en Quipu; falta el Quipu de Tumaco; la censura se supone no informativa; la duración y el valor son los vigentes, no los originales; la validación temporal de M3 usa un solo corte; el efecto de la pandemia depende del modelo; y todas las asociaciones son observacionales.
 
 % =============================================================================
-% 10. CÓDIGO
+% 8. TRABAJOS FUTUROS
 % =============================================================================
+\section{Trabajos futuros}
+\begin{itemize}
+\item Auditar expedientes con la muestra estratificada por sede diseñada con asignación de Neyman en una versión anterior de este trabajo, para estimar la tasa real de inconsistencia entre Hermes, Quipu y el expediente, y corregir el estimador de cumplimiento.
+\item Obtener de Quipu la fecha del cierre financiero y repetir el análisis con el evento financiero, cerrando la discrepancia del evento.
+\item Ajustar modelos de fragilidad compartida por director, que modelan la dependencia en lugar de solo corregir los intervalos.
+\item Validar M3 y M6 con origen móvil en varios años, para medir la estabilidad del pronóstico.
+\item Un modelo multiestado que siga al proyecto por todas sus etapas, y una aplicación web sobre el mismo paquete para que cada sede consulte sus indicadores.
+\item Incorporar el Quipu de Tumaco y repetir el análisis con cada nuevo corte.
+\end{itemize}
+
+% =============================================================================
+% BIBLIOGRAFÍA
+% =============================================================================
+\clearpage
+\begingroup\singlespacing
+\printbibliography[heading=bibintoc,title={Referencias}]
+\endgroup
+
+% =============================================================================
+% ANEXO: CÓDIGO
+% =============================================================================
+\clearpage
+\appendix
 \section{Código}\label{sec:codigo}
 El código completo se entrega como archivo adjunto (\texttt{extension-unal-hermes-quipu.zip}), con la misma estructura del repositorio privado \url{https://github.com/FelipeSR24/extension-unal-hermes-quipu}. Los datos institucionales no se incluyen. El cuaderno \texttt{analisis.py} sigue el orden de este documento, celda por celda; cada tabla y figura sale de la función indicada en la tabla~\ref{tab:indice_codigo}.
 
@@ -465,22 +447,22 @@ El código completo se entrega como archivo adjunto (\texttt{extension-unal-herm
 \toprule \textbf{Archivo} & \textbf{Contenido y funciones principales}\\ \midrule\endfirsthead
 \toprule \textbf{Archivo} & \textbf{Contenido y funciones principales}\\ \midrule\endhead
 \bottomrule\endfoot
-\texttt{analisis.py} & Cuaderno por celdas: datos, M0 a M6 y exportación al documento.\\
+\texttt{analisis.py} & Cuaderno por celdas: M0 a M6 y exportación al documento.\\
 \texttt{base.py} & Lectura de los archivos, normalización, configuración, salida a Excel; semáforo de la Matriz (\texttt{meses\_vencidos}, \texttt{categoria}, \texttt{plazo\_dias}).\\
-\texttt{estadistica.py} & \texttt{wilson}, \texttt{kappa\_cohen}, \texttt{chi\_cuadrado}, \texttt{hosmer\_lemeshow}, \texttt{asignacion\_neyman}, \texttt{poisson\_binomial}, \texttt{ic\_oe\_exacto}, \texttt{embudo}.\\
-\texttt{m0\_datos.py} & Integración (\texttt{cargar\_e\_integrar}), calidad, diccionario y descriptivo (tablas \ref{tab:cobertura}, \ref{tab:concordancia}, \ref{tab:numericas}, \ref{tab:auditoria}).\\
-\texttt{m1\_capacidades.py} & \texttt{paso\_anova\_valor}, \texttt{games\_howell}, \texttt{gini}, \texttt{grupos\_facultades} (tablas \ref{tab:anova}, \ref{tab:concentracion}).\\
-\texttt{m2\_redes.py} & \texttt{paso\_red}, \texttt{modularidad\_barber}, \texttt{prueba\_modularidad}, \texttt{grupos\_por\_clientes}.\\
-\texttt{m3\_supervivencia.py} & \texttt{construir\_poblacion}, \texttt{paso\_curvas}, \texttt{paso\_plazo}, \texttt{rmst\_km}, \texttt{logrank\_estratificado}, \texttt{paso\_modelo}, \texttt{robustez\_director}, \texttt{paso\_sin\_valor}, \texttt{paso\_evento} (tablas \ref{tab:poblacion} a \ref{tab:sens_valor}).\\
-\texttt{m4\_indicadores.py} & \texttt{paso\_ajuste}, \texttt{paso\_embudo}, \texttt{fig\_embudo} (tablas \ref{tab:ajuste_m4} a \ref{tab:directores_m4}).\\
-\texttt{m5\_alerta.py} & \texttt{paso\_datos}, \texttt{paso\_seleccion}, \texttt{paso\_modelos}, \texttt{paso\_fuga}, \texttt{paso\_alertas}, \texttt{paso\_vigentes} (tablas \ref{tab:seleccion_m5} a \ref{tab:alertas_m5}).\\
-\texttt{m6\_series.py} & \texttt{paso\_serie}, \texttt{paso\_identificacion}, \texttt{paso\_modelo\_final}, \texttt{paso\_candidatos\_intervencion}, \texttt{paso\_transferencia}, \texttt{paso\_origen\_movil}, \texttt{paso\_atipicos}, \texttt{pronostico\_bootstrap} (tablas \ref{tab:preparacion_m6} a \ref{tab:sens_m6}).\\
+\texttt{estadistica.py} & \texttt{wilson}, \texttt{kappa\_cohen}, \texttt{hosmer\_lemeshow}, \texttt{poisson\_binomial}, \texttt{ic\_oe\_exacto}, \texttt{embudo}, \texttt{limites\_embudo\_exactos}.\\
+\texttt{m0\_datos.py} & Integración (\texttt{cargar\_e\_integrar}), cobertura, concordancia, diccionario y descriptivo (tablas \ref{tab:calidad}, \ref{tab:diccionario}, \ref{tab:numericas}).\\
+\texttt{m1\_tiempo.py} & \texttt{construir\_poblacion}, \texttt{paso\_curvas}, \texttt{paso\_plazo}, \texttt{logrank\_estratificado}, \texttt{paso\_modelo}, \texttt{diag\_loglogistica}, \texttt{robustez\_director}, \texttt{paso\_sin\_valor}, \texttt{paso\_evento} (tablas \ref{tab:poblacion}, \ref{tab:km} a \ref{tab:aft}).\\
+\texttt{m2\_actores.py} & \texttt{paso\_ajuste}, \texttt{paso\_embudo}, \texttt{fig\_embudo} (tablas \ref{tab:ajuste_m2}, \ref{tab:actores}).\\
+\texttt{m3\_alerta.py} & \texttt{paso\_datos}, \texttt{paso\_seleccion}, \texttt{paso\_modelos}, \texttt{paso\_fuga}, \texttt{paso\_vigentes} (tablas \ref{tab:eleccion_m3}, \ref{tab:prueba_m3}).\\
+\texttt{m4\_portafolio.py} & \texttt{paso\_anova\_valor}, \texttt{games\_howell}, \texttt{gini}, \texttt{paso\_concentracion}, \texttt{paso\_puente} (tablas \ref{tab:portafolio} a \ref{tab:puente}).\\
+\texttt{m5\_dependencia.py} & \texttt{paso\_red}, \texttt{paso\_estructura}, \texttt{paso\_fragilidad} (tabla \ref{tab:estructura}).\\
+\texttt{m6\_serie.py} & \texttt{paso\_serie}, \texttt{paso\_identificacion}, \texttt{paso\_modelo\_final}, \texttt{paso\_candidatos\_intervencion}, \texttt{paso\_origen\_movil}, \texttt{paso\_atipicos} (tablas \ref{tab:identificacion_m6} a \ref{tab:validacion_m6}).\\
 \texttt{latex.py} & Cifras, tablas y figuras de este documento.\\
-\texttt{tests/test\_pipeline.py} & Pruebas automáticas (por ejemplo, Games-Howell frente a Welch, RMST frente a bootstrap).\\
+\texttt{tests/test\_pipeline.py} & Pruebas automáticas (por ejemplo, Games-Howell frente a Welch, el puente y la log-rank estratificada).\\
 \end{xltabular}
 \endgroup
 
-Reproducción: \texttt{pip install -e ".[completo,dev]"}; \texttt{python -m extension\_unal}; \texttt{python -m extension\_unal --sede MANIZALES}; \texttt{python -m extension\_unal.latex}; y compilar \texttt{documento/main.tex}.
+Reproducción: \texttt{pip install -e ".[completo,dev]"}; \texttt{python -m extension\_unal}; \texttt{python -m extension\_unal.latex}; y compilar \texttt{documento/main.tex}.
 
 Fragmento 1. Semáforo de la Matriz de Seguimiento (\texttt{base.py}).
 \begin{lstlisting}[language=Python]
@@ -499,83 +481,33 @@ def categoria(meses: pd.Series) -> pd.Series:
     return out
 \end{lstlisting}
 
-Fragmento 2. Tiempo medio restringido con varianza de Greenwood (\texttt{m3\_supervivencia.py}).
+Fragmento 2. Puente entre las dos partes (\texttt{m4\_portafolio.py}).
 \begin{lstlisting}[language=Python]
-def rmst_km(t, e, tau):
-    tiempos = np.unique(t[(e == 1) & (t <= tau)])
-    n = np.array([(t >= u).sum() for u in tiempos], float)
-    d = np.array([((t == u) & (e == 1)).sum() for u in tiempos], float)
-    S = np.cumprod(1 - d / n)
-    bordes = np.r_[0.0, tiempos, tau]
-    areas = np.r_[1.0, S] * np.diff(bordes)
-    A = np.cumsum(areas[::-1])[::-1][1:]
-    ok = n > d
-    return areas.sum(), np.sum(A[ok]**2 * d[ok] / (n[ok] * (n[ok] - d[ok])))
+vencido = pob["plazo_dias"].notna() & (
+    pob["fecha_fin_ejecucion"] + pd.to_timedelta(pob["plazo_dias"], "D") <= d.fecha_corte)
+pob["pendiente"] = vencido & (pob["evento"] == 0)
+tot = b.groupby(col)["valor_smmlv"].sum().sort_values(ascending=False)
+k = max(int(np.ceil(len(tot) * 0.10)), 1)        # 10 % de actores de mayor valor
+pen = b[b["pendiente"]]
+parte_total = tot.iloc[:k].sum() / tot.sum()
+parte_pendiente = pen.loc[pen[col].isin(tot.index[:k]), "valor_smmlv"].sum() / pen["valor_smmlv"].sum()
 \end{lstlisting}
 
-Fragmento 3. Elección del modelo final de M5 en la validación interna (\texttt{m5\_alerta.py}).
+Fragmento 3. Elección del modelo final de M3 en la validación interna (\texttt{m3\_alerta.py}).
 \begin{lstlisting}[language=Python]
-d_cox = boot["Cox"] - boot[aft.nombre]
-complejo = "Cox" if np.percentile(d_cox, 2.5) > 0 else aft.nombre
-d_ref = boot[complejo] - boot[NOMBRE_REF]       # índice C en la validación interna
+complejo = aft.nombre                           # AFT con el conjunto elegido
+d_ref = boot[complejo] - boot[NOMBRE_REF]       # indice C en la validacion interna
 elegido = complejo if np.percentile(d_ref, 2.5) > 0 else NOMBRE_REF
 \end{lstlisting}
 
-Fragmento 4. Selección de candidatos de M6 (\texttt{m6\_series.py}).
+Fragmento 4. Selección de candidatos de M6 (\texttt{m6\_serie.py}).
 \begin{lstlisting}[language=Python]
 lb = cand["ljung_box_p"] > 0.05
 raiz = (cand["min_raiz"] > RAIZ_MINIMA) & cand["convergio"]
 signif = cand["max_p_arma"] <= 0.05
-base = cand[lb & raiz & signif]                         # candidatos válidos
+base = cand[lb & raiz & signif]                         # candidatos validos
 cerca = base[base["AICc"] <= base["AICc"].min() + 2]    # Burnham y Anderson (2002)
 eleg = cerca.sort_values(["n_parametros", "AICc"]).iloc[0]
 \end{lstlisting}
-
-% =============================================================================
-% 11. TRABAJOS FUTUROS
-% =============================================================================
-\section{Trabajos futuros}
-\begin{itemize}
-\item Obtener de Quipu la fecha del cierre financiero (acta o cambio de estado) y una exportación con el mismo corte de Hermes, para cerrar la discrepancia del evento y repetir el análisis con el evento financiero.
-\item Completar la auditoría de expedientes y corregir el estimador de cumplimiento con la tasa real de inconsistencia.
-\item Ajustar modelos de fragilidad compartida por director, que modelan la dependencia en lugar de solo corregir los errores estándar.
-\item Validar M5 y M6 con origen móvil en varios años, para medir la estabilidad del pronóstico.
-\item Optimizar directamente la modularidad bipartita de Barber en lugar de evaluar la partición de Louvain.
-\item Un modelo multiestado que siga al proyecto por todas sus etapas, y una aplicación web sobre el mismo paquete para que cada sede consulte sus indicadores.
-\item Incorporar el Quipu de Tumaco y repetir el análisis con cada nuevo corte.
-\end{itemize}
-
-% =============================================================================
-% 12. BIBLIOGRAFÍA
-% =============================================================================
-\clearpage
-\printbibliography[heading=bibintoc,title={Referencias}]
-
-% =============================================================================
-% ANEXOS
-% =============================================================================
-\clearpage
-\appendix
-\section{Detalle del contexto: portafolio y redes}\label{sec:anexo_m1m2}
-\tabla{portafolio}
-\figura{m1_portafolio}
-\tabla{comparaciones_m1}
-\tabla{comunidades_m2}
-\tabla{estructura_m2}
-\figura{m2_red}
-
-\section{Resultados de la sede Manizales}\label{sec:anexo_mzl}
-El análisis se repitió para la sede Manizales, con \cifra{mzl_n} proyectos en la población de M3. La mediana hasta la liquidación es de \cifra{mzl_mediana} días (IC 95~\%: \cifra{mzl_mediana_ic}), mayor que la nacional (tabla~\ref{tab:curvas_mzl}, figura~\ref{fig:m3_mzl}). Por origen de la propuesta, la log-rank sin estratificar no encuentra diferencias (\cifra{mzl_lr_origen_p}), pero la estratificada por modalidad sí (\cifra{mzl_lr_origen_pe}) (tabla~\ref{tab:logrank_mzl}), y en el modelo AFT, que ajusta además por valor, duración y plazo, \cifra{mzl_origen_sig} de \cifra{mzl_origen_cats} categorías del origen es significativa. La discrepancia se explica porque la log-rank sin estratificar compara los orígenes sin tener en cuenta que tienen mezclas distintas de modalidades: dentro de cada modalidad aparece una diferencia que la comparación cruda esconde. Con una sola sede, estas comparaciones tienen poca potencia y deben leerse con cautela.
-
-La serie de Manizales se modeló con \cifra{mzl_m6_modelo}. Sus residuos no muestran autocorrelación, pero rechazan la normalidad (Jarque-Bera \cifra{mzl_m6_jb}) y la varianza constante según la F de Harvey (\cifra{mzl_m6_harvey}) (tabla~\ref{tab:diag_mzl}). Con indicadores para los \cifra{mzl_m6_ao_n} meses atípicos (\cifra{mzl_m6_ao_meses}) se corrige la heterocedasticidad (Harvey \cifra{mzl_m6_ao_harvey}), pero la normalidad sigue sin cumplirse (Jarque-Bera \cifra{mzl_m6_ao_jb}) (tabla~\ref{tab:atipicos_mzl}); por eso los intervalos de pronóstico se calculan por bootstrap de residuos (tabla~\ref{tab:pronostico_mzl}). El efecto de la intervención es de \cifra{mzl_m6_pandemia_pct}~\% (\cifra{mzl_m6_pandemia_p}), estable con los atípicos (\cifra{mzl_m6_ao_efecto}~\%), y en los \cifra{mzl_m6_n_cand} modelos válidos va de \cifra{mzl_m6_cand_rango}~\% (tabla~\ref{tab:candidatos_mzl}). El MAPE de validación es de \cifra{mzl_m6_mape}: la serie de una sede es mucho más irregular que la nacional y su pronóstico es menos preciso (figura~\ref{fig:m6_mzl}).
-
-\tabla{curvas_mzl}
-\figura{m3_mzl}
-\tabla{logrank_mzl}
-\tabla{diag_mzl}
-\tabla{atipicos_mzl}
-\tabla{candidatos_mzl}
-\tabla{pronostico_mzl}
-\figura{m6_mzl}
 
 \end{document}

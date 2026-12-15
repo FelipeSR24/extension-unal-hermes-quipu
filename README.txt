@@ -34,7 +34,6 @@ Copie los archivos exportados de cada corte en la carpeta data/raw/:
                                      p. ej. ..._QUIPU_MANIZALES.TXT)
     Hermes, reporte de proyectos     *Hermes*Proyectos*.xlsx (pueden ser       Sí
                                      varios; se unen)
-    Hermes, contratos RUP            *RUP*.xlsx                                No
     Consolidado de alertas           *alertas*.xlsx                            No
     Correcciones de entidades        *correcciones_entidades*.csv (nit,nombre) No
     IPC del DANE (M6, pesos          *IPC*Indices*.xlsx (anex-IPC-Indices-     No (sin él, M6
@@ -48,67 +47,50 @@ Los patrones se cambian en config.toml. La carpeta data/ NO se sube a GitHub.
 -----------
 Desde la terminal:
 
-    python -m extension_unal                    (toda la universidad)
-    python -m extension_unal --sede MANIZALES   (una sede)
+    python -m extension_unal                    (todos los módulos)
+    python -m extension_unal --modulos m6       (un solo módulo)
 
-Sedes válidas: AMAZONIA, BOGOTA, CARIBE, LA_PAZ, MANIZALES, MEDELLIN, ORINOQUIA, PALMIRA, TUMACO.
-
-Para correr un solo módulo: python -m extension_unal --modulos m6
-
-Los resultados quedan en outputs/<fecha de corte>_<NACIONAL o sede>/:
+Los resultados quedan en outputs/<fecha de corte>_NACIONAL/:
   datos_integrados.csv        una fila por proyecto, Hermes y Quipu unidos
-  M0_calidad/
+  M0_datos/
       M0_lectura.txt          explicación de los resultados en lenguaje sencillo (empezar aquí)
-      M0_calidad.xlsx         indicadores clave, cobertura, estados cruzados, concordancia,
-                              discrepancias, semáforo de liquidación, problemas de registro, muestra de
-                              auditoría, diccionario de variables de análisis y descriptivo
-                              (resumen numérico, frecuencias, faltantes, correlaciones)
-      1_valor_y_duracion.png, 2_tiempo_hasta_liquidar.png   figuras del análisis descriptivo
-  M1_capacidades/
-      M1_lectura.txt          qué se vende, a quién, por cuánto y quién lo hace (empezar aquí)
-      M1_capacidades.xlsx     portafolio, ANOVA del valor por tipo de servicio (con supuestos y
-                              Games-Howell), clientes, concentración, entidades principales,
-                              especialización, correspondencias, grupos de facultades (k-medias),
-                              directores principales
-      1_portafolio.png, 2_lorenz.png, 3_correspondencias.png
-  M2_redes/
-      M2_lectura.txt          quién trabaja con quién, comunidades y fragilidad (empezar aquí)
-      M2_redes.xlsx           estructura, directores y entidades centrales, comunidades,
-                              unidades que comparten clientes, grupos por clientes (jerárquico),
-                              fragilidad
-      1_red_director_entidad.png ... 4_fragilidad.png, 5_dendrograma_facultades.png
-  M3_supervivencia/
-      M3_lectura.txt          explicación del análisis de tiempo hasta la liquidación (empezar aquí)
-      M3_supervivencia.xlsx   población, curvas, plazo, log-rank, supuestos y modelo
-      1_liquidacion_total.png ... 4_modelo_factores.png, 5_diagnostico_cox_snell.png (ajuste del AFT)
-  M4_indicadores/
-      M4_lectura.txt          explicación de la calificación de actores (empezar aquí)
-      M4_indicadores.xlsx     resumen, modelo de ajuste, sedes, facultades, semáforo por actor,
-                              directores, entidades. Indicador principal: liquidado dentro del
-                              plazo normativo; secundario: liquidado antes de Alerta alta.
-      1_embudo_sede.png ... 4_embudo_entidad.png
-      CONFIDENCIAL_llave_directores.csv   código de cada director y su nombre. Solo uso interno:
-                              no va en informes ni en el documento. Con --sede los códigos se
-                              asignan dentro de la sede y no coinciden con los del nivel nacional.
-  M5_alerta/
-      M5_lectura.txt          pronóstico del semáforo de liquidación (empezar aquí)
-      M5_alerta.xlsx          datos, selección de variables, desempeño, momentos, categorías,
-                              coeficientes, importancia, alertas, pronóstico de vigentes
-      M5_pronostico_proyectos_vigentes.csv   cada proyecto sin liquidar: semáforo hoy (dos
-                              alertas de la matriz), probabilidad de liquidarse en cada categoría
-                              y categoría esperada (director con código). Con --sede, el modelo
-                              se entrena con todos los datos y se aplica a la sede.
-      1_categorias_pronostico_vs_observado.png ... 4_importancia.png
-  M6_series/
-      M6_lectura.txt          explicación paso a paso del análisis de series (empezar aquí)
-      M6_series.xlsx          serie (valor corriente, IPC y valor constante), valor por sede,
-                              preparación, raíz unitaria (ADF, Phillips-Perron, KPSS),
-                              identificación, candidatos, coeficientes, diagnóstico (supuestos:
-                              no autocorrelación, estacionariedad, normalidad, homocedasticidad),
-                              validación, perfil anual y pronóstico
-      1_serie.png ... 5_pronostico.png, 6_valor_por_sede.png (solo nacional),
-      7_media_varianza.png, 8_subseries_por_periodo.png, 9_validacion_supuestos.png
-                              (histograma, residuo rezagado, CUSUMSQ, observado y ajustado)
+      M0_datos.xlsx           indicadores clave, cobertura, concordancia, diccionario de variables
+                              y descriptivo (resumen numérico y frecuencias)
+      1_valor_y_duracion.png
+  M1_tiempo/
+      M1_lectura.txt          tiempo hasta la liquidación (empezar aquí)
+      M1_tiempo.xlsx          población, curvas, plazo, log-rank (simple y estratificada),
+                              supuestos, modelo AFT, diagnóstico log-logístico, IC robustos por
+                              director, sensibilidad sin valor, evento según Quipu, censurados,
+                              exclusiones y liquidaciones inmediatas
+      1_liquidacion.png, 2_diagnostico_cox_snell.png, 3_modelo_factores.png
+  M2_actores/
+      M2_lectura.txt          sedes y facultades frente a lo esperado (empezar aquí)
+      M2_actores.xlsx         resumen, diagnóstico del modelo de ajuste, sedes, facultades y
+                              entidades (O/E con colas exactas y sobredispersión phi)
+      1_embudo_sede.png
+  M3_alerta/
+      M3_lectura.txt          pronóstico de la categoría de la Matriz (empezar aquí)
+      M3_alerta.xlsx          datos, selección de variables, elección del modelo, desempeño en la
+                              prueba, momentos, categorías, fuga por prórrogas, vigentes
+      M3_pronostico_proyectos_vigentes.csv   cada proyecto sin liquidar: semáforo hoy,
+                              probabilidad de cada categoría y categoría esperada
+      1_categorias_pronostico_vs_observado.png
+  M4_portafolio/
+      M4_lectura.txt          portafolio, concentración y puente (empezar aquí)
+      M4_portafolio.xlsx      portafolio, ANOVA del valor (con supuestos y Games-Howell),
+                              concentración (Gini) y puente con la Parte I
+      1_lorenz.png
+  M5_dependencia/
+      M5_lectura.txt          dependencia de pocos directores (empezar aquí)
+      M5_dependencia.xlsx     estructura de la red y fragilidad (retiro dirigido frente a azar)
+      1_fragilidad.png
+  M6_serie/
+      M6_lectura.txt          explicación paso a paso del análisis de la serie (empezar aquí)
+      M6_serie.xlsx           serie, preparación, raíz unitaria, identificación, candidatos,
+                              coeficientes, diagnóstico, efecto de 2020 por candidato, validación
+                              (último año y origen móvil), atípicos, pronóstico
+      1_serie.png, 2_fac_facp.png, 3_pronostico.png
       Tiempo: los modelos candidatos se estiman en paralelo (todos los núcleos menos uno; se
       cambia con la variable de entorno M6_NUCLEOS). La identificación queda en outputs/.cache:
       si los datos y el código no cambian, la siguiente ejecución la lee en un segundo.
@@ -122,14 +104,13 @@ bibliografía verificada en documento/referencias.bib. Las cifras, tablas y figu
 copian a mano: salen del último análisis.
 
     python -m extension_unal                     (análisis nacional)
-    python -m extension_unal --sede MANIZALES    (para el anexo de Manizales)
     python -m extension_unal.latex               (escribe documento/generado/ y documento/figuras/)
 
 Luego, compilar:
 - Localmente: cd documento ; latexmk -pdf main.tex   (requiere TeX Live o MiKTeX con biber)
 - En Overleaf: subir main.tex, referencias.bib y las carpetas generado/ y figuras/; en
   Menu > Settings dejar el compilador pdfLaTeX (Biber se usa solo).
-En el texto, \cifra{clave} escribe una cifra del análisis (p. ej. \cifra{m3_mediana}); \tabla{clave}
+En el texto, \cifra{clave} escribe una cifra del análisis (p. ej. \cifra{m1_mediana}); \tabla{clave}
 y \figura{clave} insertan una tabla editada (documento/generado/tab_<clave>.tex) o una figura. Si
 algo falta, aparece en negrita como [RESULTADO PENDIENTE]. El catálogo de tablas, figuras y cifras
 está en extension_unal/latex.py (listas TABLAS y FIGURAS, función cifras). generado/ y figuras/ contienen datos institucionales: no se suben a
@@ -139,9 +120,9 @@ GitHub (están en .gitignore).
 3.1 EJECUTAR POR CELDAS (como los chunks de RStudio o las celdas de Colab)
 --------------------------------------------------------------------------
 analisis.py es un solo cuaderno, dividido en celdas con la marca "# %%", que sigue el orden del
-documento: datos y M0, M1, M2, M3, M4, M5, M6 y la exportación al documento. Cada celda hace un
-paso y explica para qué sirve. Los nombres de las celdas son "Mx · Paso n. ..." y cada módulo
-termina con "Mx · Guardar resultados".
+documento: M0 (datos e integración), M1 (tiempo), M2 (actores), M3 (alerta), M4 (portafolio y
+puente), M5 (dependencia), M6 (serie) y la exportación al documento. Cada celda hace un paso y
+explica para qué sirve; cada módulo termina con "Mx Guardar resultados".
 
 Requisitos (una vez): extensión "Jupyter" de Microsoft en VS Code (la sugiere al abrir el
 proyecto) y ipykernel, que se instala con pip install -e ".[completo]".
@@ -151,8 +132,7 @@ Uso:
   2. "Run Cell" (o Shift + Enter) ejecuta ese bloque; el resultado sale en la ventana
      interactiva de la derecha. La primera vez se elige el intérprete .venv.
   3. Ejecutar las celdas en orden, de arriba hacia abajo: cada una usa lo que calculó la anterior.
-  4. Para analizar una sede, cambiar SEDE = "" por SEDE = "MANIZALES" en la primera celda.
-  5. Las celdas "Guardar resultados" escriben los mismos archivos que python -m extension_unal.
+  4. Las celdas "Guardar resultados" escriben los mismos archivos que python -m extension_unal.
 
 Las celdas llaman a las mismas funciones que la ejecución completa, así que los resultados son
 idénticos. El .py no guarda resultados; si se exporta a .ipynb, ese archivo sí los guarda y no se
@@ -181,12 +161,10 @@ sube (está en .gitignore).
 - Entidades contratantes: el documento se lee aunque venga con puntos, guion, saltos de línea o
   caracteres extraños (891.480.035-9, 8600|29924-7); los NIT extranjeros alfanuméricos se
   conservan. El nombre de cada NIT se toma, en este orden: del nombre más frecuente en Hermes
-  para ese NIT; del contrato RUP del mismo proyecto; del archivo de correcciones del usuario.
-  Si ninguno lo tiene, M0 lo lista (hoja entidades_sin_nombre) con una sugerencia sacada del
-  nombre del proyecto. Para corregirlo, cree data/raw/correcciones_entidades.csv así:
+  para ese NIT; del archivo de correcciones del usuario. Si ninguno lo tiene, queda como
+  "NIT <número>". Para corregirlo, cree data/raw/correcciones_entidades.csv así:
       nit,nombre
       811014994,Compañía de Galletas Noel S.A.S
-  La sugerencia no se aplica sola: un nombre equivocado sería peor que dejar el NIT.
 - Entidades contratantes: se identifican por NIT. Si el NIT trae el dígito de verificación
   (10 dígitos que empiezan por 8 o 9 y el último es el dígito correcto según la DIAN), se quita,
   para que la misma entidad no aparezca dos veces.
@@ -198,11 +176,9 @@ sube (está en .gitignore).
     meses vencidos = días / 30 hasta la fecha de corte. 0 no vencido; 1 baja <= 6; 2 media <= 10;
             3 media alta <= 15; 4 alta <= 25; 5 extemporaneidad > 25; 6 N/A sin fecha.
     Dos escalas: desde FECHA FIN EJECUCION y desde FECHA LIQUIDACION QUIPU.
-    Se usa en M0 (semáforo al corte), M3 (categoría al liquidar), M4 (indicadores) y M5 (pronóstico).
+    Se usa en M1 (plazo registrado), M2 (indicador) y M3 (pronóstico).
 - Entidades sin NIT: Hermes las registra con un número negativo ("N.I.T. -1885 - ...") que es un
   código interno; se conserva como H1885.
-- Con --sede, el filtro se aplica después de integrar, con la sede de Hermes (o la de Quipu si el
-  proyecto no está en Hermes). Una sede que sube solo sus archivos obtiene el mismo resultado.
 
 
 5. ESTRUCTURA
@@ -215,15 +191,15 @@ sube (está en .gitignore).
     extension_unal/
         base.py               texto, fechas, sedes, configuración, lectura de archivos, salida a
                               Excel y semáforo de liquidación
-        estadistica.py        Wilson, kappa, chi-cuadrado (con Monte Carlo), Hosmer-Lemeshow, Neyman,
-                              embudo observado/esperado con distribución exacta (Poisson-binomial)
-        m0_datos.py           integración, calidad (M0), diccionario de variables y descriptivo
-        m1_capacidades.py     módulo M1
-        m2_redes.py           módulo M2
-        m3_supervivencia.py   módulo M3
-        m4_indicadores.py     módulo M4
-        m5_alerta.py          módulo M5
-        m6_series.py          módulo M6
+        estadistica.py        Wilson, kappa, Hosmer-Lemeshow y embudo observado/esperado con
+                              distribución exacta (Poisson-binomial)
+        m0_datos.py           M0 datos e integración, diccionario de variables y descriptivo
+        m1_tiempo.py          M1 tiempo hasta la liquidación
+        m2_actores.py         M2 actores (sedes y facultades frente a lo esperado)
+        m3_alerta.py          M3 alerta temprana
+        m4_portafolio.py      M4 portafolio, concentración y puente
+        m5_dependencia.py     M5 dependencia de pocos directores
+        m6_serie.py           M6 evolución mensual
         latex.py              cifras, tablas y figuras para documento/main.tex
         __main__.py           punto de entrada (python -m extension_unal)
     tests/test_pipeline.py    pruebas (pytest)
@@ -237,13 +213,13 @@ sube (está en .gitignore).
 
 6. HOJA DE RUTA
 ---------------
-    M0 Integración y calidad    Cruce, concordancia, discrepancias, auditoría, descriptivo  Listo
-    M1 Capacidades              Portafolio, ANOVA, concentración, correspondencias, k-medias Listo
-    M2 Redes                    Red director-entidad, Louvain, jerárquico, fragilidad       Listo
-    M3 Supervivencia            Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
-    M4 Indicadores por actor    Observado/esperado ajustado por tipo y embudos              Listo
-    M5 Alerta temprana          Supervivencia (AFT/Cox) -> semáforo de liquidación; validación temp. Listo
-    M6 Series de tiempo         Valor ejecutado mensual real; Box-Jenkins con intervención  Listo
+    M0 Datos e integración      Cruce, cobertura, concordancia, diccionario, descriptivo   Listo
+    M1 Tiempo hasta liquidar    Kaplan-Meier, log-rank, Cox (supuesto) y modelo AFT         Listo
+    M2 Actores                  Observado/esperado ajustado por tipo y embudo por sede      Listo
+    M3 Alerta temprana          AFT -> categoría de la Matriz; validación temporal          Listo
+    M4 Portafolio y puente      ANOVA, Gini y Lorenz, puente con la Parte I                 Listo
+    M5 Dependencia              Red director-entidad y fragilidad                           Listo
+    M6 Evolución mensual        Valor ejecutado mensual real; Box-Jenkins con intervención  Listo
     Documento                   LaTeX (documento/main.tex) con cifras del análisis          Listo
     Web                         Aplicación en Streamlit sobre este mismo paquete            Futuro
 

@@ -77,7 +77,7 @@ def fecha(serie: pd.Series) -> pd.Series:
 # ================================================================================================
 # SEDES
 # ================================================================================================
-"""Nombres canónicos de sede y su normalización desde Hermes, Quipu y RUP."""
+"""Nombres canónicos de sede y su normalización desde Hermes y Quipu."""
 
 
 import numpy as np
@@ -200,7 +200,7 @@ def cargar_config(ruta: str | Path = "config.toml", sede: str | None = None) -> 
 # ================================================================================================
 # LECTURA
 # ================================================================================================
-"""Lectura y tipado de los reportes de Quipu, Hermes (proyectos), RUP y Consolidado de alertas.
+"""Lectura y tipado de los reportes de Quipu, Hermes (proyectos) y Consolidado de alertas.
 
 Cada lector devuelve un DataFrame con nombres de columna en snake_case y tipos correctos.
 Los encabezados se reconocen sin importar tildes, mayúsculas o espacios sobrantes.
@@ -265,24 +265,6 @@ COLUMNAS_HERMES = {
     "FECHA FIN PROCESO LIQUIDACION": "fecha_liquidacion",
 }
 
-COLUMNAS_RUP = {
-    "ID CONTRATO": "id_contrato", "ID PROYECTO": "codigo_hermes", "CODIGO QUIPU": "codigo_quipu",
-    "SEDE": "sede_rup", "FACULTAD": "facultad", "UAB": "uab", "CONTRATO NO": "numero_contrato",
-    "CONTRAPARTIDA EN ESPECIE": "contrapartida_especie", "NIT CONTRATANTE": "nit_contratante",
-    "NOMBRE ENTIDAD CONTRATANTE": "entidad_contratante", "OBJETO DEL CONTRATO": "objeto",
-    "FECHA DE INICIO CONTRATO": "fecha_inicio", "FECHA DE FIN DE CONTRATO": "fecha_fin",
-    "FECHA DE SUSCRIPCION DEL CONTRATO": "fecha_suscripcion",
-    "DURACION DEL CONTRATO": "duracion_meses", "ANO DE SUSCRIPCION": "anio_suscripcion",
-    "VR CONTRATO EJECUTADO EN PESOS": "valor_pesos",
-    "VR CONTRATO EJECUTADO EN SALARIOS MINIMOS": "valor_smlv",
-    "VR SMLV": "smlv", "ANO DEL SMLV": "anio_smlv", "ESTADO DEL CONTRATO": "estado_contrato",
-    "CLASIFICACION UNSPCS": "unspsc", "SEGMENTO": "segmento", "FAMILIA": "familia",
-    "CLASE": "clase", "ESTADO DEL CODIGO UNSPCS": "estado_unspsc",
-    "TIPO DOCUMENTO SOPORTE": "tipo_soporte", "ENLACE DOCUMENTO SOPORTE": "enlace_soporte",
-    "ESTADO ACTUAL RUP": "estado_rup", "MEDIO DE ACREDITACION DE EXPERIENCIA": "medio_acreditacion",
-    "NUMERO DE CONSECUTIVO RUP": "consecutivo_rup", "FECHA DE ACTUALIZACION RUP": "fecha_actualizacion_rup",
-    "OBSERVACIONES": "observaciones",
-}
 
 COLUMNAS_ALERTAS = {
     "CODIGO HERMES": "codigo_hermes", "OBSERVACION": "observacion_tipo", "SEDE": "sede_hermes",
@@ -517,33 +499,6 @@ def _una_entidad(texto: str) -> tuple[str | None, str | None, str | None]:
     return primera or (None, None, None)
 
 
-_SUFIJO = re.compile(r"\b(S\.?\s?A\.?\s?S\.?|S\.?\s?A\.?|E\.?\s?S\.?\s?P\.?|LTDA\.?)(?=\W|$)", re.I)
-_CONECTORES = {"de", "del", "la", "las", "los", "y", "&", "e"}
-
-
-def sugerir_nombre(texto: str) -> str | None:
-    """Sugerencia (para revisión humana, no se aplica sola) del nombre de una entidad a partir del
-    nombre u objeto del proyecto: una razón social (palabras con mayúscula inicial antes de S.A.S,
-    S.A., E.S.P. o Ltda.) o el nombre de una institución (Universidad, Institución, Municipio...)."""
-    if not isinstance(texto, str):
-        return None
-    for seg in reversed(re.sub(r"\s+", " ", texto).split(" - ")):
-        m = _SUFIJO.search(seg)
-        if m:
-            previas = seg[:m.start()].split()
-            nombre = []
-            for w in reversed(previas[-6:]):
-                if w[:1].isupper() or w.lower() in _CONECTORES:
-                    nombre.insert(0, w)
-                else:
-                    break
-            while nombre and nombre[0].lower() in _CONECTORES:
-                nombre.pop(0)
-            if nombre:
-                return " ".join(nombre + [m.group(1)])
-    m = re.search(r"((?:Institución|Universidad|Corporación|Fundación|Municipio|Alcaldía|Gobernación|Departamento|"
-                  r"Secretaría|Ministerio|Instituto|Hospital|Cámara)\b[^,.;:()\-]{3,70})", texto, re.I)
-    return m.group(1).strip() if m else None
 
 
 def leer_correcciones_entidades(rutas: list[Path]) -> pd.DataFrame:
@@ -557,25 +512,18 @@ def leer_correcciones_entidades(rutas: list[Path]) -> pd.DataFrame:
     return c.dropna(subset=["nit", "nombre"])[["nit", "nombre"]].drop_duplicates("nit")
 
 
-def nombres_entidad(hermes: pd.DataFrame, rup: pd.DataFrame | None = None,
+def nombres_entidad(hermes: pd.DataFrame, rup=None,
                     correcciones: pd.DataFrame | None = None) -> pd.DataFrame:
     """Nombre de cada entidad (por NIT) y de dónde salió, en este orden de prioridad:
     1. el nombre más frecuente entre los registros Hermes con ese NIT;
-    2. el nombre de la entidad en el contrato RUP del mismo proyecto (código Hermes);
-    3. el archivo de correcciones del usuario;
-    4. 'NIT <número>'.
+    2. el archivo de correcciones del usuario;
+    3. 'NIT <número>'.
     Devuelve un DataFrame indexado por NIT con columnas nombre y fuente."""
     e = hermes.dropna(subset=["entidad_documento"])
     todos = pd.Index(e["entidad_documento"].unique(), name="nit")
     out = pd.DataFrame(index=todos, columns=["nombre", "fuente"], dtype="object")
     h = e.dropna(subset=["entidad_nombre"]).groupby("entidad_documento")["entidad_nombre"].agg(lambda s: s.mode().iat[0])
     out.loc[h.index, ["nombre", "fuente"]] = np.c_[h.values, np.repeat("Hermes, mismo NIT", len(h))]
-    falta = out["nombre"].isna()
-    if rup is not None and falta.any():
-        r = (e[e["entidad_documento"].isin(out.index[falta])][["entidad_documento", "codigo_hermes"]]
-             .merge(rup[["codigo_hermes", "entidad_contratante"]].dropna(), on="codigo_hermes")
-             .groupby("entidad_documento")["entidad_contratante"].agg(lambda s: s.mode().iat[0]))
-        out.loc[r.index, ["nombre", "fuente"]] = np.c_[r.values, np.repeat("RUP, mismo proyecto", len(r))]
     falta = out["nombre"].isna()
     if correcciones is not None and len(correcciones) and falta.any():
         c = correcciones.set_index("nit")["nombre"]
@@ -636,32 +584,6 @@ def leer_hermes(rutas: list[Path]) -> pd.DataFrame:
     largo = df["codigo_quipu"].astype("string").str.len()
     df["codigo_quipu_valido"] = (df["codigo_quipu"].notna() & (df["codigo_quipu"] != 0)
                                  & largo.between(10, 12)).fillna(False).astype(bool)
-    return df.reset_index(drop=True)
-
-
-# ----------------------------------------------------------------------------
-# RUP
-# ----------------------------------------------------------------------------
-
-def leer_rup(ruta: Path | None) -> pd.DataFrame | None:
-    """Reporte RUP (una fila por contrato x UNSPSC x soporte). Quita filas 100 % duplicadas."""
-    if ruta is None:
-        return None
-    df = pd.read_excel(ruta, dtype=object)
-    df = _renombrar(df, COLUMNAS_RUP, f"RUP {Path(ruta).name}")
-    n0 = len(df)
-    df = df.drop_duplicates()
-    print(f"  RUP {Path(ruta).name}: {n0} filas ({n0 - len(df)} duplicadas exactas)")
-    df["id_contrato"] = _codigo_entero(df["id_contrato"])
-    df["codigo_hermes"] = _codigo_entero(df["codigo_hermes"])
-    df["codigo_quipu"] = _codigo_entero(df["codigo_quipu"])
-    df["sede"] = df["sede_rup"].map(sede_canonica)
-    for c in ("fecha_inicio", "fecha_fin", "fecha_suscripcion"):
-        df[c] = fecha(df[c])
-    for c in ("duracion_meses", "anio_suscripcion", "valor_pesos", "valor_smlv", "smlv", "anio_smlv"):
-        df[c] = a_numero(df[c])
-    df["nit_contratante"] = solo_digitos(df["nit_contratante"].astype("string").str.split("-").str[0])
-    df["id_soporte"] = df["enlace_soporte"].astype("string").str.extract(r"i_id=(\d+)")[0]
     return df.reset_index(drop=True)
 
 
